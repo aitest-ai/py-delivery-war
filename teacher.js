@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const SLOTS = ['dist', 'pay_rate', 'best_order', 'late_list', 'route', 'zone_heat'];
 const SNAME = { dist: '測距儀', pay_rate: '時薪計', best_order: '挑單雷達', late_list: '逾時清單', route: '路線規劃', zone_heat: '熱區分析' };
-const TURN_SEC = 1.6, TURNS = 50, MATCH_MS = (TURNS * TURN_SEC + 15) * 1000;
+const TURN_SEC = 3.4, TURNS = 50, MATCH_MS = (TURNS * TURN_SEC + 15) * 1000;
 let ME = null, PY = null;
 const fmt = t => t ? new Date(t).toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 const mins = ms => Math.round((ms || 0) / 60000);

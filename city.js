@@ -100,7 +100,7 @@ export class City {
       fragmentShader: 'uniform vec3 top; uniform vec3 bot; varying vec3 vP; void main(){ float k = smoothstep(-0.05, 0.55, vP.y); gl_FragColor = vec4(mix(bot, top, k), 1.0); }' }));
     this.scene.add(this.sky);
     this.composer = new EffectComposer(r); this.composer.addPass(new RenderPass(this.scene, this.cam));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.5, 0.92); this.composer.addPass(this.bloom);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.5, 0.96); this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.clock = new THREE.Clock(); this.riders = []; this.pins = []; this.pops = []; this.follow = -1;
     this.wx = { type: 'sun', zones: [] }; this.tod = 0.35;
@@ -116,6 +116,7 @@ export class City {
   async load(base = './assets/', onProgress = () => {}, mapText = null) {
     onProgress(5, '下載地圖');
     this.map = mapText ? JSON.parse(mapText) : await (await fetch(base + 'map.json')).json();
+    this.shopImg = await new Promise(r => { const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = base + 'shops.jpg'; });   // 店面圖（Gemini 繪製）
     const M = this.map; this.nodes = M.nodes.map(p => new THREE.Vector3(p[0], 0, p[1]));
     this.adj = M.nodes.map(() => []); for (const [a, b] of M.edges) { this.adj[a].push(b); this.adj[b].push(a); }
     this.eShape = new Map(); this.eWidth = new Map();
@@ -226,7 +227,7 @@ export class City {
       } else if (r.k === 'residential' || r.k === 'unclassified') solid(r.p, 0.14);   // 巷道：單黃線
     }
     const tex = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#3a3d42'; g.fillRect(0, 0, w, h); for (let i = 0; i < 1600; i++) { const v = 40 + Math.random() * 40 | 0; g.fillStyle = `rgb(${v},${v + 2},${v + 6})`; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); } });
-    this.roadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, roughness: 0.85, metalness: 0.0 });
+    this.roadMat = new THREE.MeshStandardMaterial({ color: 0x3b3e43, roughness: 0.9, metalness: 0.0 });
     const add = (gs, mat, lay) => { if (!gs.length) return; Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -lay, polygonOffsetUnits: -lay * 4 }); const m = new THREE.Mesh(mergeGeometries(gs), mat); m.receiveShadow = true; m.renderOrder = lay; this.scene.add(m); };
     add(curb, new THREE.MeshStandardMaterial({ color: 0xb9b4a8, roughness: 0.9 }), 10);
     add(walk, new THREE.MeshStandardMaterial({ color: 0xc8b9a2, roughness: 0.9 }), 11);
@@ -391,7 +392,7 @@ export class City {
     const rainHere = (wx.type === 'rain' || wx.type === 'typhoon') && wx.zones.includes(zoneOf(tgt.x, tgt.z));
     const k = rainHere ? (wx.type === 'typhoon' ? 0.25 : 0.4) : 1;
     const warm = wx.type === 'hot' ? 1 : 0;
-    this.sun.intensity = lerp(this.sun.intensity, (0.25 + 2.6 * dayK) * k * (1 + 0.25 * warm), dt * 2);
+    this.sun.intensity = lerp(this.sun.intensity, (0.25 + 1.9 * dayK) * k * (1 + 0.12 * warm), dt * 2);
     this.sun.color.setHSL(lerp(0.07, 0.11, dayK), lerp(0.9, 0.35, dayK) + 0.2 * warm, lerp(0.6, 0.93, dayK));
     this.hemi.intensity = lerp(this.hemi.intensity, (0.18 + 0.5 * dayK) * (rainHere ? 0.75 : 1), dt * 2);
     const top = new THREE.Color().setHSL(0.6, 0.55, lerp(0.12, 0.55, dayK)), bot = new THREE.Color().setHSL(lerp(0.05, 0.58, dayK), 0.55, lerp(0.35, 0.86, dayK));
@@ -403,7 +404,7 @@ export class City {
     const night = 1 - Math.min(1, dayK * 1.6);
     this.litMats && this.litMats.forEach(m => m.emissiveIntensity = night * 1.4);
     if (this.lampMat) this.lampMat.emissiveIntensity = 0.2 + night * 3;
-    if (this.roadMat) this.roadMat.roughness = lerp(this.roadMat.roughness, rainHere ? 0.25 : 0.85, dt);
+    if (this.roadMat) this.roadMat.roughness = lerp(this.roadMat.roughness, rainHere ? 0.58 : 0.9, dt);
     this.renderer.toneMappingExposure = lerp(0.75, 1.0, dayK);
     this.clouds.forEach((c, i) => { const on = (wx.type === 'rain' || wx.type === 'typhoon') && wx.zones.includes(ZONES[i]); c.material.opacity = lerp(c.material.opacity, on ? 0.55 : 0, dt * 1.5); });
     // 雨滴：只在下雨的區、鏡頭附近
@@ -518,17 +519,21 @@ export class City {
     const glass = canvasTex(256, 128, (g, w, h) => { g.fillStyle = '#ffe7b8'; g.fillRect(0, 0, w, h); g.fillStyle = '#5a4632'; g.fillRect(0, 0, w, 8); for (const x of [0, 84, 170, 248]) g.fillRect(x, 0, 8, h); g.fillStyle = 'rgba(120,80,30,.35)'; g.fillRect(8, 70, 76, 58); g.fillRect(178, 60, 70, 68); });
     this.restSigns = rest.map(r => {
       const g = new THREE.Group(), P = this.nodes[r.node], col = KC[r.kind] || '#444';
-      // 找最近的牆
-      let best = null;
+      // 找最近、夠寬、而且店面整個放得下的牆；店面一定和牆面平行
+      const raw = (x, z) => this.map.buildings.some(b => (b.mh || 0) < 1 && this._inside(b.r, x, z));
+      const cands = [];
       for (const b of this.map.buildings) {
         if ((b.mh || 0) >= 1) continue;
         for (let i = 0; i < b.r.length; i++) {
-          const A = b.r[i], B = b.r[(i + 1) % b.r.length], dx = B[0] - A[0], dz = B[1] - A[1], L2 = dx * dx + dz * dz; if (L2 < 16) continue;
-          const t = Math.max(0.15, Math.min(0.85, ((P.x - A[0]) * dx + (P.z - A[1]) * dz) / L2));
-          const x = A[0] + dx * t, z = A[1] + dz * t, d = Math.hypot(P.x - x, P.z - z);
-          if (d < 40 && (!best || d < best.d)) best = { d, x, z, nx: (P.x - x) / (d || 1), nz: (P.z - z) / (d || 1), len: Math.sqrt(L2), h: b.h || 9 };
+          const A = b.r[i], B = b.r[(i + 1) % b.r.length], dx = B[0] - A[0], dz = B[1] - A[1], L = Math.hypot(dx, dz); if (L < 5) continue;
+          const W0 = Math.min(7.5, L * 0.9), m = W0 / 2 / L + 0.02, t = Math.max(m, Math.min(1 - m, ((P.x - A[0]) * dx + (P.z - A[1]) * dz) / (L * L)));
+          const x = A[0] + dx * t, z = A[1] + dz * t, d = Math.hypot(P.x - x, P.z - z); if (d > 45) continue;
+          let nx = dz / L, nz = -dx / L; if ((P.x - x) * nx + (P.z - z) * nz < 0) { nx = -nx; nz = -nz; }
+          cands.push({ d, x, z, nx, nz, tx: dx / L, tz: dz / L, len: L, W: W0, h: b.h || 9 });
         }
       }
+      cands.sort((a, b) => a.d - b.d);
+      let best = cands.find(c => [-1, 0, 1].every(k => [0.5, 1.6].every(o => !raw(c.x + c.tx * c.W / 2 * k + c.nx * o, c.z + c.tz * c.W / 2 * k + c.nz * o)))) || null;
       let W = 7;
       if (!best) {                                                     // 附近沒房子：路邊小店
         const nb = this.adj[r.node][0], Q = this.nodes[nb], dx = Q.x - P.x, dz = Q.z - P.z, L = Math.hypot(dx, dz) || 1;
@@ -536,11 +541,23 @@ export class City {
         best = { x: P.x - nx * off, z: P.z - nz * off, nx, nz, len: 8, h: 3.6 };
         const hut = new THREE.Mesh(new THREE.BoxGeometry(7, 3.6, 4), new THREE.MeshStandardMaterial({ color: 0xe8e0d0, roughness: 0.8 })); hut.position.set(0, 1.8, -2.05); hut.castShadow = true; g.add(hut);
       }
-      W = Math.max(4, Math.min(7.5, best.len * 0.8));
+      W = best.W || 7;
+      const KI = ['便當', '炸物', '麵食', '咖哩', '早餐', '飲料'].indexOf(r.kind);
+      if (this.shopImg && KI >= 0) {                                    // 有店面圖：整面貼上去，招牌位置寫上店名
+        const S = Math.min(W, 5.6), tex = canvasTex(512, 512, (c, w, h) => {
+          c.drawImage(this.shopImg, (KI % 3) * 512, (KI / 3 | 0) * 512, 512, 512, 0, 0, w, h);
+          let fs = 58; c.font = `900 ${fs}px "Noto Sans TC", sans-serif`; while (c.measureText(r.name).width > 380 && fs > 30) { fs -= 4; c.font = `900 ${fs}px "Noto Sans TC", sans-serif`; }
+          c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = 9; c.strokeStyle = 'rgba(60,30,10,.85)'; c.strokeText(r.name, w / 2, 138); c.fillStyle = '#fff'; c.fillText(r.name, w / 2, 138);
+        });
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.1, roughness: 0.85 }));
+        face.position.set(0, S / 2, 0.12); g.add(face);
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(S + 0.3, 0.16, 1.1), new THREE.MeshStandardMaterial({ color: col, roughness: 0.7 })); lip.position.set(0, S * 0.955, 0.55); lip.rotation.x = 0.3; lip.castShadow = true; g.add(lip);
+      } else {
       const front = new THREE.Mesh(new THREE.PlaneGeometry(W, 2.9), new THREE.MeshStandardMaterial({ map: glass, emissiveMap: glass, emissive: 0xffffff, emissiveIntensity: 0.55 })); front.position.set(0, 1.45, 0.06); g.add(front);
       const awn = new THREE.Mesh(new THREE.BoxGeometry(W + 0.4, 0.18, 1.6), new THREE.MeshStandardMaterial({ color: col, roughness: 0.7 })); awn.position.set(0, 3.05, 0.8); awn.rotation.x = 0.22; awn.castShadow = true; g.add(awn);
       const board = new THREE.Mesh(new THREE.BoxGeometry(W, 1.5, 0.2), [0, 1, 2, 3, 4, 5].map(i => new THREE.MeshStandardMaterial(i === 4 ? { map: signTex(r.name, r.kind, col), emissive: 0xffffff, emissiveMap: signTex(r.name, r.kind, col), emissiveIntensity: 0.35 } : { color: 0x2a2a2a })));
       board.position.set(0, 4.15, 0.16); g.add(board);
+      }
       g.position.set(best.x, 0, best.z); g.rotation.y = Math.atan2(best.nx, best.nz); this.scene.add(g);
       this.door[r.node] = { x: best.x + best.nx * 2.6, z: best.z + best.nz * 2.6, nx: best.nx, nz: best.nz, sx: best.x + best.nx * 0.6, sz: best.z + best.nz * 0.6 };
       return g;
@@ -604,7 +621,7 @@ export class Replay {
     city.setRestaurants(this.scene.rest);
     city.setPlayers(names.map((n, i) => ({ name: n.name || n, color: n.color })));
     city.place(this.F, 0, 0);
-    this.turnSec = 1.6;
+    this.turnSec = 3.4;                                                // 一回合的秒數：慢一點，才來得及看清楚和讀講評
   }
   get T() { return this.F.length - 1; }
   seek(k) { this.k = Math.max(0, Math.min(this.T - 1, k)); this.f = 0; this._turn(); }
@@ -614,7 +631,7 @@ export class Replay {
     city.setWeather(wx, Math.min(1, this.k / Math.max(1, sc.turns)));
     const N = city.nodes, rn = new Map(sc.rest.map(r => [r.node, r]));
     const byRest = {}; for (const o of st.open) byRest[o[1]] = (byRest[o[1]] || 0) + 1;
-    const pins = Object.entries(byRest).map(([n, c]) => { const d = city.door && city.door[n]; return { xy: d ? [d.sx, d.sz] : [N[n].x, N[n].z], text: `${c} 單`, color: 0xffc845, y: 5.6 }; });
+    const pins = Object.entries(byRest).map(([n, c]) => { const d = city.door && city.door[n]; return { xy: d ? [d.sx, d.sz] : [N[n].x, N[n].z], text: `${c} 單`, color: 0xffc845, y: 6.4 }; });
     const me = this.hooks.focus ? this.hooks.focus() : -1;               // 我背包裡的單要送到哪裡
     if (me >= 0 && st.p[me]) for (const oid of st.p[me].bag) { const o = st.od && st.od[oid]; if (o) pins.push({ xy: [N[o[1]].x, N[o[1]].z], text: `送這裡 $${o[2]}`, color: city.riders[me] ? city.riders[me].col : 0x4cd98a, y: 0 }); }
     city.setPins(pins);

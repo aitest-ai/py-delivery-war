@@ -222,7 +222,7 @@ function watch(res, names, ctx) {
   city.onFrame = dt => replay.tick(dt);
   $('rSeek').max = replay.T - 1; $('rFeed').innerHTML = ''; $('rPlay').textContent = '暫停';
   if (ctx.offset) { replay.seek(Math.floor(ctx.offset / replay.turnSec)); }
-  city.focus(ctx.me != null ? ctx.me : -1); if (ctx.me == null) city.overview();
+  RS.sp = 0; $('rSpeed').textContent = SPEEDS[0][1]; RS.castWho = null; RS.lead = null; $('rCastTxt').textContent = ''; setView(ctx.me != null ? 'me' : 'cast');
   replay.hooks.focus = () => (ctx.me != null ? ctx.me : -1);
   $('rMine').innerHTML = '';
   replay._turn();
@@ -234,6 +234,55 @@ function watch(res, names, ctx) {
   } else $('rBrief').classList.remove('on');
 }
 $('rbGo').onclick = () => { $('rBrief').classList.remove('on'); replay.playing = true; $('rPlay').textContent = '暫停'; };
+// 主播講評：每回合挑最重要的一兩件事，用一句完整的話講出來
+function castLine(k, st) {
+  const sc = replay.scene, T = sc.turns, N = RS.names, F = replay.F, prev = k > 0 ? F[k].state : null, od = st.od || {};
+  const rest = new Map(sc.rest.map(r => [r.node, r.name])), nm = i => N[i], out = [];
+  const rank = st.p.map((p, i) => ({ i, cash: p.cash })).sort((a, b) => b.cash - a.cash), L = rank[0], S = rank[1];
+  const lastK = RS.castKinds || [], add = (pri, text, who, kind) => out.push({ pri: pri - (kind && lastK.includes(kind) ? 30 : 0), text, who, kind });
+  const wx = st.wx || { type: 'sun', zones: [] }, pwx = prev && prev.wx ? prev.wx : { type: 'sun', zones: [] };
+  if (k === 0) add(100, `比賽開始！${N.length} 位騎士從國北教大周邊出發，先搶到好單的人最有利。`, RS.ctx.me);
+  if (wx.type !== pwx.type || wx.zones.join() !== pwx.zones.join()) {
+    if (wx.type === 'rain') add(80, `${wx.zones.join('、')}開始下雨了，送到雨區的單多三成酬勞，不過在雨裡騎車可能被耽擱。`);
+    else if (wx.type === 'typhoon') add(95, '颱風來了！全區只能慢慢騎，有些餐廳暫停接單，但每一單的酬勞加倍。');
+    else if (wx.type === 'hot') add(70, '大太陽出來了，飲料單會變多，可是飲料放太久會融化少拿錢。');
+    else if (k > 0) add(60, pwx.type === 'typhoon' ? '颱風走了，路況恢復正常。' : pwx.type === 'rain' ? '雨停了，路面恢復正常。' : '天氣轉涼，回到一般的晴天。');
+  }
+  if (k === 8) add(75, '午餐尖峰開始，接下來訂單會一下子變多。');
+  if (k === 32) add(75, '晚餐尖峰到了，這是最後一波大量訂單。');
+  if (k === 18 || k === 42) add(40, '尖峰結束，訂單變少，要挑划算的接。');
+  if (L.cash > 0 && RS.lead != null && RS.lead !== L.i) add(90, `${nm(L.i)}超車了！現在以 $${L.cash} 排第一。`, L.i);
+  if (L.cash > 0) RS.lead = L.i;
+  const drops = st.ev.filter(e => e.type === 'drop').sort((a, b) => (b.pay || 0) - (a.pay || 0));
+  for (const e of drops.slice(0, 2)) {
+    if (e.kind === 'ok') add(55 + Math.min(20, (e.pay || 0) / 8), `${nm(e.who)}準時送達，進帳 $${e.pay}。`, e.who);
+    else if (e.kind === 'late') add(58, `${nm(e.who)}超過期限才送到，這一單只拿到 $${e.pay}。`, e.who);
+    else add(66, `${nm(e.who)}送得太晚，這一單白跑了，評價還被扣。`, e.who);
+  }
+  const lost = st.ev.filter(e => e.type === 'take_lost');
+  if (lost.length) { const w = st.ev.find(e => e.type === 'take' && e.id === lost[0].id), ls = lost.filter(e => e.id === lost[0].id).map(e => nm(e.who));
+    if (w) add(62, `${nm(w.who)}和${ls.join('、')}搶同一張單，${nm(w.who)}先拿到，${ls.length > 1 ? '其他人' : ls[0]}撲空。`, w.who); }
+  const crowd = st.ev.filter(e => e.type === 'crowd'); if (crowd.length) add(64, crowd.length > 1 ? `${crowd.map(e => nm(e.who)).join('、')}擠在同一個路口，下一回合通通動不了。` : `${nm(crowd[0].who)}騎進一個擠滿車的路口，下一回合動不了。`, crowd[0].who, 'crowd');
+  const slip = st.ev.find(e => e.type === 'slip'); if (slip) add(50, `${nm(slip.who)}在雨裡打滑，被耽擱了一下。`, slip.who);
+  const wind = st.ev.find(e => e.type === 'wind'); if (wind) add(45, `${nm(wind.who)}頂著強風，只能慢慢騎。`, wind.who);
+  const takes = st.ev.filter(e => e.type === 'take');
+  for (const e of takes.slice(0, 2)) { const o = od[e.id]; add(35 + (e.who === RS.ctx.me ? 20 : 0) + (o ? Math.min(12, o[2] / 12) : 0), o ? `${nm(e.who)}在${o[0]}接到一張 $${o[2]} 的單。` : `${nm(e.who)}接到一張新的單。`, e.who); }
+  if (k === Math.floor(T / 2) - 1 && S) add(85, `比賽過半，${nm(L.i)}以 $${L.cash} 領先，${nm(S.i)}落後 $${L.cash - S.cash}。`, L.i);
+  if (k === T - 6) add(88, `最後 5 回合！手上還有單的騎士要趕快送。`);
+  if (k === T - 1) add(99, `比賽結束！${nm(L.i)}以 $${L.cash} 拿下第一名。`, L.i);
+  {                                                                    // 沒什麼大事的時候講的話，輪流換著講
+    const me = RS.ctx.me, p = me != null ? st.p[me] : null, v = k % 3;
+    if (p && p.bag.length) { const o = od[p.bag[0]], left = o ? o[3] - k - 1 : 0; if (o) add(12, left > 0 ? `${nm(me)}背著${o[0]}的餐點趕路，期限還剩 ${left} 回合。` : left === 0 ? `${nm(me)}背著${o[0]}的餐點，下一回合再不送到就超過期限了。` : `${nm(me)}這張${o[0]}的單已經超過期限，再拖下去會拿不到錢。`, me, 'bag'); }
+    const top = st.open.slice().sort((a, b) => b[3] - a[3])[0];
+    if (top) add(8 + (v === 1 ? 3 : 0), `現在有 ${st.open.length} 張單沒人接，最貴的一張在${rest.get(top[1]) || '餐廳'}，酬勞 $${top[3]}。`, null, 'open');
+    if (L.cash > 0 && S) add(7 + (v === 2 ? 4 : 0), L.cash === S.cash ? `${nm(L.i)}和${nm(S.i)}同分，都是 $${L.cash}。` : `目前${nm(L.i)}領先，比第二名的${nm(S.i)}多 $${L.cash - S.cash}。`, L.i, 'rank');
+    if (L.cash === 0) add(6 + (v === 0 ? 4 : 0), ['大家都還在往餐廳的路上，還沒有人開張。', '還沒有人賺到錢，起步的路線選得好不好很重要。', '餐廳的單已經出來了，就看誰先騎到。'][v], me != null ? me : 0, 'idle' + v);
+  }
+  out.sort((a, b) => b.pri - a.pri);
+  const pick = out.slice(0, out[1] && out[1].pri >= 30 && out[0].text.length + out[1].text.length <= 42 ? 2 : 1);
+  RS.castKinds = pick.map(x => x.kind).filter(Boolean);
+  return { text: pick.map(x => x.text).join(''), who: (pick.find(x => x.who != null) || {}).who };
+}
 // 用一句話說出我的騎士這回合在做什麼
 function mineText(k, st) {
   const me = RS.ctx.me; if (me == null) return '';
@@ -265,6 +314,8 @@ function onTurn(k, st) {
   $('rScore').innerHTML = '<div class="mu" style="font-size:13px;margin:0 4px 6px">點名字可以跟車</div>' + rows.map(p => `<div class="row ${p.i === RS.ctx.me ? 'me' : ''}" data-i="${p.i}"><span class="dot" style="background:#${TEAM[p.i % TEAM.length].toString(16).padStart(6, '0')}"></span><span>${esc(RS.names[p.i])}</span><span class="mu" style="font-size:12px">${'📦'.repeat(p.bag.length)} ★${p.rating}</span><span class="cash">$${p.cash}</span></div>`).join('');
   $('rScore').querySelectorAll('.row').forEach(d => d.onclick = () => city.focus(+d.dataset.i));
   $('rMine').innerHTML = mineText(k, st);
+  const c = castLine(k, st); $('rCastTxt').textContent = c.text; $('rCast').classList.remove('in'); void $('rCast').offsetWidth; $('rCast').classList.add('in');
+  if (c.who != null) { RS.castWho = c.who; if (RS.view === 'cast') city.focus(c.who); }
   const lines = [];
   for (const e of st.ev) {
     const n = esc(RS.names[e.who] || '');
@@ -288,9 +339,16 @@ function showResult() {
   $('rResult').classList.add('on'); renderHome();
 }
 $('rPlay').onclick = () => { replay.playing = !replay.playing; $('rPlay').textContent = replay.playing ? '暫停' : '播放'; };
-$('rSpeed').onclick = () => { replay.speed = replay.speed >= 4 ? 1 : replay.speed * 2; $('rSpeed').textContent = replay.speed + '×'; };
-$('rSeek').oninput = () => { replay.seek(+$('rSeek').value); $('rFeed').innerHTML = ''; };
-$('rView').onclick = () => { if (city.follow >= 0) { city.overview(); $('rView').textContent = '跟車'; } else { city.focus(RS.ctx.me != null ? RS.ctx.me : 0); $('rView').textContent = '全景'; } };
+const SPEEDS = [[1, '正常速度'], [2, '2 倍速'], [4, '4 倍速'], [0.5, '慢動作']];
+$('rSpeed').onclick = () => { RS.sp = ((RS.sp || 0) + 1) % SPEEDS.length; replay.speed = SPEEDS[RS.sp][0]; $('rSpeed').textContent = SPEEDS[RS.sp][1]; };
+$('rSeek').oninput = () => { RS.lead = null; replay.seek(+$('rSeek').value); $('rFeed').innerHTML = ''; };
+// 鏡頭三種：跟我的車、轉播（跟著主播正在講的那台）、全景
+function setView(v) {
+  const hasMe = RS.ctx.me != null; if (v === 'me' && !hasMe) v = 'cast'; RS.view = v;
+  $('rView').textContent = '鏡頭：' + { me: '跟我的車', cast: '轉播', all: '全景' }[v];
+  if (v === 'all') city.overview(); else city.focus(v === 'me' ? RS.ctx.me : (RS.castWho != null ? RS.castWho : 0));
+}
+$('rView').onclick = () => setView({ me: 'cast', cast: 'all', all: RS.ctx.me != null ? 'me' : 'cast' }[RS.view || 'me']);
 $('rLeave').onclick = $('rrClose').onclick = () => { layer('race', false); $('rResult').classList.remove('on'); $('rBrief').classList.remove('on'); city.onFrame = null; city.setPlayers([]); city.setPins([]); city.overview(); city.idle = true; layer('home'); };
 $('rrAgain').onclick = () => { $('rResult').classList.remove('on'); replay.seek(0); replay.playing = true; $('rFeed').innerHTML = ''; };
 function closeAll() { ['home', 'term', 'tac', 'info'].forEach(k => layer(k, false)); }
@@ -311,6 +369,7 @@ function openHelp() {
 機車模型：「Generic Scooter」by tonielpro520（Sketchfab，CC BY 4.0）。
 安全帽模型：「Motorcycle Helmet」by XQCAD（Sketchfab，CC BY 4.0）。
 騎士人物：MakeHuman／MPFB（CC0）。
+店面圖：以 Google Gemini 繪製。
 3D 引擎：three.js（MIT）；Python 執行環境：Pyodide（MPL 2.0）。</div>`);
 }
 $('bHelp').onclick = openHelp;
