@@ -27,12 +27,32 @@ function facadeTex(base, lit) {
     let s = 7;
     for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
       s = (s * 9301 + 49297) % 233280; const on = s / 233280;
-      const X = x * 64 + 12, Y = y * 64 + 16;
+      const X = x * 64 + 12, Y = y * 64 + 14;
       if (lit) { if (on < 0.45) { g.fillStyle = on < 0.2 ? '#ffd9a0' : '#ffe9c8'; g.fillRect(X, Y, 40, 34); } }
       else {
         const gr = g.createLinearGradient(X, Y, X + 40, Y + 34); gr.addColorStop(0, '#5f7f99'); gr.addColorStop(1, '#2c3e50');
         g.fillStyle = gr; g.fillRect(X, Y, 40, 34); g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(X + 3, Y + 3, 10, 28);
         g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(X - 2, Y + 34, 44, 4);
+        g.fillStyle = 'rgba(0,0,0,.10)'; g.fillRect(x * 64, y * 64 + 62, 64, 2);          // 樓板線
+      }
+    }
+  }, !lit);
+}
+// 一樓：店面玻璃門、鐵捲門、住家大門輪流出現，上面一條雨遮
+function groundTex(base, lit) {
+  return canvasTex(256, 64, (g, w, h) => {
+    g.fillStyle = lit ? '#000' : base; g.fillRect(0, 0, w, h);
+    if (!lit) { g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, w, 7); g.fillStyle = 'rgba(0,0,0,.16)'; g.fillRect(0, h - 5, w, 5); }
+    for (let x = 0; x < 4; x++) {
+      const X = x * 64, kind = [0, 1, 0, 2][x];
+      if (kind === 0) {                                                  // 玻璃店面
+        if (lit) { g.fillStyle = '#ffe2ad'; g.fillRect(X + 7, 14, 50, 45); }
+        else { g.fillStyle = '#39505f'; g.fillRect(X + 7, 14, 50, 45); g.fillStyle = '#8fb1c4'; g.fillRect(X + 9, 16, 22, 41); g.fillRect(X + 33, 16, 22, 41); g.fillStyle = 'rgba(255,255,255,.22)'; g.fillRect(X + 11, 18, 6, 37); }
+      } else if (kind === 1) {                                           // 鐵捲門
+        if (!lit) { g.fillStyle = '#9aa0a4'; g.fillRect(X + 7, 14, 50, 45); g.fillStyle = 'rgba(0,0,0,.18)'; for (let y = 17; y < 59; y += 5) g.fillRect(X + 7, y, 50, 1.5); }
+      } else {                                                           // 住家大門＋小窗
+        if (lit) { g.fillStyle = '#ffd9a0'; g.fillRect(X + 38, 20, 18, 16); }
+        else { g.fillStyle = '#6b4a35'; g.fillRect(X + 10, 18, 20, 41); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(X + 19, 18, 1.5, 41); g.fillStyle = '#4d6a80'; g.fillRect(X + 38, 20, 18, 16); }
       }
     }
   }, !lit);
@@ -48,7 +68,7 @@ function labelSprite(text, col) {
   const t = canvasTex(256, 72, (g, w, h) => {
     g.fillStyle = 'rgba(12,16,24,.78)'; g.beginPath(); g.roundRect(2, 2, w - 4, h - 4, 18); g.fill();
     g.fillStyle = '#' + col.toString(16).padStart(6, '0'); g.fillRect(14, 20, 10, 32);
-    g.fillStyle = '#fff'; g.font = 'bold 34px "Noto Sans TC", sans-serif'; g.textBaseline = 'middle'; g.fillText(text.slice(0, 6), 34, h / 2 + 1);
+    g.fillStyle = '#fff'; g.font = `bold ${text.length > 6 ? 24 : 34}px "Noto Sans TC", sans-serif`; g.textBaseline = 'middle'; g.fillText(text.slice(0, 10), 34, h / 2 + 1);
   });
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
   s.scale.set(4.2, 1.18, 1); s.renderOrder = 10; return s;
@@ -98,7 +118,15 @@ export class City {
     this.map = mapText ? JSON.parse(mapText) : await (await fetch(base + 'map.json')).json();
     const M = this.map; this.nodes = M.nodes.map(p => new THREE.Vector3(p[0], 0, p[1]));
     this.adj = M.nodes.map(() => []); for (const [a, b] of M.edges) { this.adj[a].push(b); this.adj[b].push(a); }
+    this.eShape = new Map(); this.eWidth = new Map();
+    M.edges.forEach(([a, b], i) => { this.eShape.set(a + '_' + b, (M.shapes && M.shapes[i]) || [M.nodes[a], M.nodes[b]]); this.eWidth.set(a + '_' + b, (M.widths && M.widths[i]) || 7); });
     onProgress(20, '蓋房子');
+    // 路真的從房子底下穿過去的（資料沒標穿堂）：把那棟的一樓挑空，變成可以騎過去的通道
+    for (const [key, sh] of this.eShape) for (let i = 1; i < sh.length; i++) {
+      const a = sh[i - 1], b = sh[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 2)), ux = (b[0] - a[0]) / (L || 1), uz = (b[1] - a[1]) / (L || 1);
+      for (let j = 0; j <= n; j++) { const x = lerp(a[0], b[0], j / n), z = lerp(a[1], b[1], j / n);
+        for (const B of this.map.buildings) { if ((B.mh || 0) >= 1 || B.r.length < 3) continue; if (this._inside(B.r, x, z) && this._inside(B.r, x - uz * 2.5, z + ux * 2.5) && this._inside(B.r, x + uz * 2.5, z - ux * 2.5)) { B.mh = Math.min(4.5, Math.max(1, (B.h || 9) - 1.5)); B.pass = 1; } } }
+    }
     this._ground(); this._roads(); this._buildings(); this._greenery(); this._lamps();
     onProgress(60, '牽機車');
     const gl = await new GLTFLoader().loadAsync(base + 'rider.glb', e => e.total && onProgress(60 + 35 * e.loaded / e.total, '牽機車'));
@@ -119,11 +147,14 @@ export class City {
     for (const g of this.map.ground) {
       if (g.r.length < 3) continue;
       const geo = new THREE.ShapeGeometry(this._shape(g.r)); geo.rotateX(-Math.PI / 2);
-      geo.translate(0, g.k === 'water' ? 0.035 : 0.015 + (g.k === 'parking' ? 0.006 : 0), 0);
+      const LAY = { parking: 1, playground: 2, pitch: 3, grass: 4, garden: 5, park: 6, forest: 7, wood: 7, water: 8 };
+      geo.translate(0, 0.01 + (LAY[g.k] || 4) * 0.004, 0);
       (groups[g.k] = groups[g.k] || []).push(geo);
     }
     for (const [k, gs] of Object.entries(groups)) {
-      const mat = new THREE.MeshStandardMaterial({ color: COL[k] || 0x7a9a5a, roughness: k === 'water' ? 0.08 : 0.92, metalness: k === 'water' ? 0.2 : 0 });
+      const LAY = { parking: 1, playground: 2, pitch: 3, grass: 4, garden: 5, park: 6, forest: 7, wood: 7, water: 8 };
+      const mat = new THREE.MeshStandardMaterial({ color: COL[k] || 0x7a9a5a, roughness: k === 'water' ? 0.08 : 0.92, metalness: k === 'water' ? 0.2 : 0,
+        polygonOffset: true, polygonOffsetFactor: -(LAY[k] || 4), polygonOffsetUnits: -(LAY[k] || 4) * 4 });   // 平面一層一層疊，遠看才不會閃
       const m = new THREE.Mesh(mergeGeometries(gs), mat); m.receiveShadow = true; this.scene.add(m);
     }
   }
@@ -138,37 +169,84 @@ export class City {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
   }
   _roads() {
-    const car = [], walk = [], line = [], curb = [];
+    const NOCAR = ['footway', 'cycleway', 'path', 'pedestrian', 'steps'];
+    // 路口：別條車道的節點落在這條路上、而且方向不同，就是一個路口
+    const carR = this.map.roads.filter(r => r.p.length > 1 && !NOCAR.includes(r.k)), hwOf = r => Math.max(5, r.w || 7) / 2;
+    const J = [];                                                          // {x,z,R,major}
+    for (const r of carR) for (const o of carR) {
+      if (o === r) continue;
+      o.p.forEach((q, qi) => {
+        for (let i = 1; i < r.p.length; i++) {
+          const A = r.p[i - 1], B = r.p[i], dx = B[0] - A[0], dz = B[1] - A[1], L2 = dx * dx + dz * dz; if (!L2) continue;
+          const t = Math.max(0, Math.min(1, ((q[0] - A[0]) * dx + (q[1] - A[1]) * dz) / L2)); if (Math.hypot(q[0] - A[0] - dx * t, q[1] - A[1] - dz * t) > 1) continue;
+          const C = o.p[qi ? qi - 1 : 1], ox = q[0] - C[0], oz = q[1] - C[1], cs = Math.abs(dx * ox + dz * oz) / (Math.sqrt(L2) * (Math.hypot(ox, oz) || 1));
+          if (cs > 0.9) continue;                                          // 同方向＝同一條路的接續，不算路口
+          J.push({ x: q[0], z: q[1], R: Math.max(hwOf(o), hwOf(r) * 0.6) + 3, major: hwOf(o) >= 3.2 && hwOf(r) >= 3.2 }); return;
+        }
+      });
+    }
+    // 大路口（兩條分隔道路交會）：四個角圍起來的中間也是柏油，不是分隔島
+    const hulls = [], used = new Set(), MJ = J.filter(j => j.major);
+    MJ.forEach((j, a) => {
+      if (used.has(a)) return; const grp = [a]; used.add(a);
+      for (let g = 0; g < grp.length; g++) MJ.forEach((k, b) => { if (!used.has(b) && Math.hypot(k.x - MJ[grp[g]].x, k.z - MJ[grp[g]].z) < 30) { used.add(b); grp.push(b); } });
+      const pts = [...new Map(grp.map(i => [Math.round(MJ[i].x) + '_' + Math.round(MJ[i].z), [MJ[i].x, MJ[i].z]])).values()]; if (pts.length < 3) return;
+      pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]); const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+      const lo = [], up = []; for (const p of pts) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+      for (const p of pts.slice().reverse()) { while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+      const h = lo.slice(0, -1).concat(up.slice(0, -1)); if (h.length < 3) return;
+      const cx = h.reduce((a, p) => a + p[0], 0) / h.length, cz = h.reduce((a, p) => a + p[1], 0) / h.length;
+      hulls.push(h.map(p => { const d = Math.hypot(p[0] - cx, p[1] - cz) || 1; return [p[0] + (p[0] - cx) / d * 4, p[1] + (p[1] - cz) / d * 4]; }));
+    });
+    this._junc = J; this._hulls = hulls;
+    const inJunc = (x, z) => J.some(j => Math.hypot(x - j.x, z - j.z) < j.R) || hulls.some(h => this._inside(h, x, z));
+    const car = [], walk = [], line = [], curb = [], yellow = [], hullG = [];
     for (const r of this.map.roads) {
       if (r.p.length < 2) continue;
-      if (['footway', 'cycleway', 'path', 'pedestrian', 'steps'].includes(r.k)) { walk.push(this._ribbon(r.p, Math.max(2.2, Math.min(r.w, 3.5)), 0.05)); continue; }
+      if (['footway', 'cycleway', 'path', 'pedestrian', 'steps'].includes(r.k)) { walk.push(this._ribbon(r.p, Math.max(2.2, Math.min(r.w, 3.5)), 0.06)); continue; }
       const w = Math.max(5, r.w || 7);
-      curb.push(this._ribbon(r.p, w + 2.6, 0.04)); car.push(this._ribbon(r.p, w, 0.07));
-      if (['secondary', 'trunk', 'tertiary', 'primary'].includes(r.k)) {
-        // 中線虛線
-        for (let i = 1; i < r.p.length; i++) {
-          const a = r.p[i - 1], b = r.p[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-          for (let s = 0; s + 3 < L; s += 8) { const t0 = s / L, t1 = (s + 3) / L; line.push(this._ribbon([[lerp(a[0], b[0], t0), lerp(a[1], b[1], t0)], [lerp(a[0], b[0], t1), lerp(a[1], b[1], t1)]], 0.25, 0.09)); }
-        }
-      }
+      curb.push(this._ribbon(r.p, w + 2.6, 0.05)); car.push(this._ribbon(r.p, w, 0.08));
+      const off = d => r.p.map((p, i) => { const A = r.p[Math.max(0, i - 1)], B = r.p[Math.min(r.p.length - 1, i + 1)], L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1; return [p[0] - (B[1] - A[1]) / L * d, p[1] + (B[0] - A[0]) / L * d]; });
+      // 標線落在別條車道的路面上（路口、並排重疊的車道）就不畫，避免互相交叉重疊
+      const clear = (x, z) => { if (inJunc(x, z)) return false; for (const o of this.map.roads) { if (o === r || o.p.length < 2 || NOCAR.includes(o.k)) continue; const hw = Math.max(5, o.w || 7) / 2 + 0.3;
+        for (let i = 1; i < o.p.length; i++) { const A = o.p[i - 1], B = o.p[i], dx = B[0] - A[0], dz = B[1] - A[1], L2 = dx * dx + dz * dz; if (!L2) continue; const t = ((x - A[0]) * dx + (z - A[1]) * dz) / L2, e = o.n && o.n === r.n ? 0 : hw / Math.sqrt(L2); if (t < -e || t > 1 + e) continue; if (Math.abs((x - A[0]) * dz - (z - A[1]) * dx) / Math.sqrt(L2) < hw) return false; } } return true; };
+      const dash = pts => { for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let s = 0; s + 3 < L; s += 8) { const t0 = s / L, t1 = (s + 3) / L; if (!clear(lerp(a[0], b[0], (t0 + t1) / 2), lerp(a[1], b[1], (t0 + t1) / 2))) continue; line.push(this._ribbon([[lerp(a[0], b[0], t0), lerp(a[1], b[1], t0)], [lerp(a[0], b[0], t1), lerp(a[1], b[1], t1)]], 0.2, 0.11)); } } };
+      const solid = (pts, wd) => { let run = []; const flush = () => { if (run.length > 1) yellow.push(this._ribbon(run, wd, 0.11)); run = []; };
+        for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 2));
+          for (let j = 0; j < n; j++) { const p0 = [lerp(a[0], b[0], j / n), lerp(a[1], b[1], j / n)], p1 = [lerp(a[0], b[0], (j + 1) / n), lerp(a[1], b[1], (j + 1) / n)];
+            if (clear((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)) { if (!run.length) run.push(p0); run.push(p1); } else flush(); } }
+        flush(); };
+      const major = ['secondary', 'trunk', 'tertiary', 'primary'].includes(r.k);
+      if (r.ow) {                                                         // 單向：車道之間畫白虛線
+        const n = Math.max(1, Math.min(5, r.ln || Math.round(w / 3.4)));
+        if (major || n > 1) for (let j = 1; j < n; j++) dash(off(-w / 2 + w * j / n));
+      } else if (major) {                                                  // 雙向：中間雙黃線，每邊兩線道以上再畫白虛線
+        solid(off(0.17), 0.14); solid(off(-0.17), 0.14);
+        if (w >= 12) { dash(off(w / 4)); dash(off(-w / 4)); }
+      } else if (r.k === 'residential' || r.k === 'unclassified') solid(r.p, 0.14);   // 巷道：單黃線
     }
     const tex = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#3a3d42'; g.fillRect(0, 0, w, h); for (let i = 0; i < 1600; i++) { const v = 40 + Math.random() * 40 | 0; g.fillStyle = `rgb(${v},${v + 2},${v + 6})`; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); } });
     this.roadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, roughness: 0.85, metalness: 0.0 });
-    const add = (gs, mat) => { if (!gs.length) return; const m = new THREE.Mesh(mergeGeometries(gs), mat); m.receiveShadow = true; this.scene.add(m); };
-    add(curb, new THREE.MeshStandardMaterial({ color: 0xb9b4a8, roughness: 0.9 }));
-    add(car, this.roadMat);
-    add(walk, new THREE.MeshStandardMaterial({ color: 0xc8b9a2, roughness: 0.9 }));
-    add(line, new THREE.MeshStandardMaterial({ color: 0xf2f0e6, roughness: 0.6, emissive: 0x222222 }));
+    const add = (gs, mat, lay) => { if (!gs.length) return; Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -lay, polygonOffsetUnits: -lay * 4 }); const m = new THREE.Mesh(mergeGeometries(gs), mat); m.receiveShadow = true; m.renderOrder = lay; this.scene.add(m); };
+    add(curb, new THREE.MeshStandardMaterial({ color: 0xb9b4a8, roughness: 0.9 }), 10);
+    add(walk, new THREE.MeshStandardMaterial({ color: 0xc8b9a2, roughness: 0.9 }), 11);
+    for (const h of hulls) { const g = new THREE.ShapeGeometry(this._shape(h)); g.rotateX(-Math.PI / 2); g.translate(0, 0.08, 0); g.deleteAttribute('uv'); g.computeVertexNormals(); car.push(g); }
+    add(car, this.roadMat, 12);
+    add(line, new THREE.MeshStandardMaterial({ color: 0xf2f0e6, roughness: 0.6, emissive: 0x222222 }), 14);
+    add(yellow, new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.6, emissive: 0x2a2000 }), 15);
   }
   _buildings() {
     const PAL = [0xd9cfbd, 0xc9bca6, 0xb7bcbf, 0xe2d6c2, 0xa89a8a, 0xcdbfa8, 0x9aa6ad, 0xc4a98e, 0x8f9599];
-    const tones = PAL.map(c => ({ sides: [], col: c }));
+    const tones = PAL.map(c => ({ sides: [], ground: [], col: c }));
     const roofs = [];
     let k = 0;
     for (const b of this.map.buildings) {
       if (b.r.length < 3) continue;
       const h = Math.max(4, b.h || 9) - (b.mh || 0); if (h <= 0.5) continue;
-      const geo = new THREE.ExtrudeGeometry(this._shape(b.r), { depth: h, bevelEnabled: false });
+      // 相鄰大樓常共用同一面牆，牆面重疊會閃：每棟往內縮一點點，縮的量輪流不同
+      const inset = 0.08 + (k % 3) * 0.12, cx = b.r.reduce((a, p) => a + p[0], 0) / b.r.length, cz = b.r.reduce((a, p) => a + p[1], 0) / b.r.length;
+      const ring = b.r.map(p => { const dx = p[0] - cx, dz = p[1] - cz, L = Math.hypot(dx, dz) || 1, f = Math.max(0.5, (L - inset) / L); return [cx + dx * f, cz + dz * f]; });
+      const geo = new THREE.ExtrudeGeometry(this._shape(ring), { depth: h + (k % 4) * 0.03, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2); geo.translate(0, b.mh || 0, 0);
       // 側面和屋頂分開（ExtrudeGeometry 的群組 0 是上下蓋、1 是側面）
       const gg = geo.groups;
@@ -183,17 +261,38 @@ export class City {
         }
         return out;
       };
-      tones[(k++ * 7 + b.r.length) % tones.length].sides.push(pick(1)); roofs.push(pick(0));
+      roofs.push(pick(0));
+      const tone = tones[(k++ * 7 + b.r.length) % tones.length], y0 = b.mh || 0, H = h + ((k - 1) % 4) * 0.03;
+      const gH = y0 < 1 && H >= 6 ? 3.6 : 0, nf = Math.max(1, Math.round((H - gH) / 3.1));
+      const n = ring.length; let area = 0; for (let i = 0; i < n; i++) { const A = ring[i], B = ring[(i + 1) % n]; area += A[0] * B[1] - B[0] * A[1]; }
+      const sg = area > 0 ? 1 : -1; let seed = k * 13;
+      for (let i = 0; i < n; i++) {
+        const A = ring[i], B = ring[(i + 1) % n], dx = B[0] - A[0], dz = B[1] - A[1], L = Math.hypot(dx, dz); if (L < 0.05) continue;
+        const nx = dz / L * sg, nz = -dx / L * sg, bays = Math.round(L / 3.5);
+        const u0 = bays ? (seed = (seed * 5 + 3) % 4) : 0.02, u1 = bays ? u0 + bays : 0.12;   // 太窄的牆不放窗
+        const quad = (ya, yb, va, vb, ua, ub, list) => {
+          const P = sg > 0 ? [A, B] : [B, A], U = sg > 0 ? [ua, ub] : [ub, ua];
+          const pos = [P[0][0], ya, P[0][1], P[0][0], yb, P[0][1], P[1][0], yb, P[1][1], P[0][0], ya, P[0][1], P[1][0], yb, P[1][1], P[1][0], ya, P[1][1]];
+          const uv = [U[0], va, U[0], vb, U[1], vb, U[0], va, U[1], vb, U[1], va];
+          const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+          g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 2, 3, 4, 5].flatMap(() => [nx, 0, nz]), 3)); list.push(g);
+        };
+        const v0 = (k * 3) % 4;
+        quad(y0 + gH, y0 + H, v0, v0 + nf, u0, u1, tone.sides);
+        if (gH) quad(y0, y0 + gH, 0, 1, bays ? u0 : 0.02, bays ? u1 : 0.1, tone.ground);
+      }
     }
     this.litMats = [];
     for (const t of tones) {
-      if (!t.sides.length) continue;
       const c = '#' + t.col.toString(16).padStart(6, '0');
-      const map = facadeTex(c, false), em = facadeTex(c, true);
-      for (const x of [map, em]) { x.wrapS = x.wrapT = THREE.RepeatWrapping; x.repeat.set(1 / 14, 1 / 12); }
-      const mat = new THREE.MeshStandardMaterial({ map, emissiveMap: em, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.75 });
-      this.litMats.push(mat);
-      const m = new THREE.Mesh(mergeGeometries(t.sides), mat); m.castShadow = m.receiveShadow = true; this.scene.add(m); (this.bld = this.bld || []).push(m);
+      for (const [list, mk, rx, ry] of [[t.sides, facadeTex, 1 / 4, 1 / 4], [t.ground, groundTex, 1 / 4, 1]]) {
+        if (!list.length) continue;
+        const map = mk(c, false), em = mk(c, true);
+        for (const x of [map, em]) { x.wrapS = x.wrapT = THREE.RepeatWrapping; x.repeat.set(rx, ry); }
+        const mat = new THREE.MeshStandardMaterial({ map, emissiveMap: em, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.75, side: THREE.DoubleSide });
+        this.litMats.push(mat);
+        const m = new THREE.Mesh(mergeGeometries(list), mat); m.castShadow = m.receiveShadow = true; this.scene.add(m); (this.bld = this.bld || []).push(m);
+      }
     }
     const roof = new THREE.Mesh(mergeGeometries(roofs), new THREE.MeshStandardMaterial({ color: 0x8b8d8f, roughness: 0.9 }));
     roof.castShadow = roof.receiveShadow = true; this.scene.add(roof);
@@ -207,7 +306,7 @@ export class City {
       for (let i = 1; i < r.p.length; i++) {
         const a = r.p[i - 1], b = r.p[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 4) continue;
         const nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
-        for (let s = 6; s < L - 4; s += 14) for (const sd of [1, -1]) spots.push([lerp(a[0], b[0], s / L) + nx * w * sd, lerp(a[1], b[1], s / L) + nz * w * sd]);
+        for (let s = 6; s < L - 4; s += 14) for (const sd of [1, -1]) { const x = lerp(a[0], b[0], s / L) + nx * w * sd, z = lerp(a[1], b[1], s / L) + nz * w * sd; if (this._offRoad(x, z)) spots.push([x, z]); }
       }
     }
     let seed = 3; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
@@ -215,9 +314,9 @@ export class City {
       if (!['park', 'garden', 'forest', 'wood', 'grass'].includes(g.k) || g.r.length < 3) continue;
       const xs = g.r.map(p => p[0]), zs = g.r.map(p => p[1]); const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
       const n = Math.min(14, ((x1 - x0) * (z1 - z0)) / 180 | 0);
-      for (let i = 0; i < n; i++) { const x = lerp(x0, x1, rnd()), z = lerp(z0, z1, rnd()); if (this._inside(g.r, x, z)) spots.push([x, z]); }
+      for (let i = 0; i < n; i++) { const x = lerp(x0, x1, rnd()), z = lerp(z0, z1, rnd()); if (this._inside(g.r, x, z) && this._offRoad(x, z)) spots.push([x, z]); }
     }
-    for (const t of this.map.trees) spots.push(t);
+    for (const t of this.map.trees) { const q = this._curb(t); if (q && !this.map.buildings.some(b => (b.mh || 0) < 1 && this._inside(b.r, q[0], q[1]))) spots.push(q); }
     const trunk = new THREE.CylinderGeometry(0.18, 0.26, 2.6, 6); trunk.translate(0, 1.3, 0);
     const parts = [[0, 3.7, 0, 1.55], [0.9, 3.3, 0.3, 1.1], [-0.8, 3.4, -0.4, 1.15], [0.1, 4.5, -0.2, 1.05]].map(([x, y, z, r]) => { const g = new THREE.IcosahedronGeometry(r, 2); g.translate(x, y, z); return g; });
     const crown = mergeGeometries(parts);
@@ -232,9 +331,32 @@ export class City {
     for (const m of [tm, cm]) { m.castShadow = true; m.receiveShadow = true; this.scene.add(m); }
     this.trees = cm;
   }
+  // 落在車道上的樹、路燈移到路邊（真實資料裡它們在分隔島上，這裡的馬路沒有畫分隔島）
+  _curb(p) {
+    if (!this._cs) { this._cs = []; for (const r of this.map.roads) { if (['footway', 'pedestrian', 'cycleway'].includes(r.k)) continue; for (let i = 1; i < r.p.length; i++) this._cs.push([r.p[i - 1], r.p[i], r.w]); } }
+    let x = p[0], z = p[1];
+    for (let pass = 0; pass < 3; pass++) {
+      let hit = null;
+      for (const [A, B, w] of this._cs) {
+        const dx = B[0] - A[0], dz = B[1] - A[1], L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - A[0]) * dx + (z - A[1]) * dz) / L2));
+        const cx = A[0] + dx * t, cz = A[1] + dz * t, d = Math.hypot(x - cx, z - cz);
+        if (d < w / 2 + 0.6 && (!hit || d - w / 2 < hit.m)) hit = { m: d - w / 2, cx, cz, d, w, nx: -dz / Math.sqrt(L2), nz: dx / Math.sqrt(L2) };
+      }
+      if (!hit) return (this._hulls || []).some(h => this._inside(h, x, z)) ? null : [x, z];
+      let ux = hit.d > 0.05 ? (x - hit.cx) / hit.d : hit.nx, uz = hit.d > 0.05 ? (z - hit.cz) / hit.d : hit.nz;
+      x = hit.cx + ux * (hit.w / 2 + 1.5); z = hit.cz + uz * (hit.w / 2 + 1.5);
+    }
+    return null;                                                        // 路口正中間，移不出去就不放
+  }
+  _inBld(x, z) {
+    if (!this._bb) this._bb = this.map.buildings.filter(b => (b.mh || 0) < 1 && b.r.length > 2).map(b => { const xs = b.r.map(p => p[0]), zs = b.r.map(p => p[1]); return [Math.min(...xs) - 0.6, Math.max(...xs) + 0.6, Math.min(...zs) - 0.6, Math.max(...zs) + 0.6, b.r]; });
+    for (const b of this._bb) if (x > b[0] && x < b[1] && z > b[2] && z < b[3]) { if (this._inside(b[4], x, z)) return true; for (const [ox, oz] of [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]) if (this._inside(b[4], x + ox, z + oz)) return true; }
+    return false;
+  }
+  _offRoad(x, z) { if ((this._hulls || []).some(h => this._inside(h, x, z))) return false; const q = this._curb([x, z]); return !!q && q[0] === x && q[1] === z; }   // 不在車道上才種
   _inside(r, x, z) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const a = r[i], b = r[j]; if ((a[1] > z) !== (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
   _lamps() {
-    const L = this.map.lights.filter(p => p.length < 3);
+    const L = this.map.lights.filter(p => p.length < 3).map(p => this._curb(p)).filter(Boolean);
     const pole = new THREE.CylinderGeometry(0.08, 0.12, 6, 6); pole.translate(0, 3, 0);
     const head = new THREE.SphereGeometry(0.35, 10, 8); head.translate(0, 6.1, 0);
     const pm = new THREE.InstancedMesh(pole, new THREE.MeshStandardMaterial({ color: 0x55595e, metalness: 0.6, roughness: 0.4 }), L.length);
@@ -327,20 +449,55 @@ export class City {
     to.play(); if (from) to.crossFadeFrom(from, 0.25, false); r.pose = name;
     if (name !== 'Ride') setTimeout(() => this.pose(i, 'Ride'), 1300);
   }
+  // 兩個相鄰路口之間真正的道路折線（含彎道）和路寬
+  edgeLine(a, b) {
+    const k = a < b ? a + '_' + b : b + '_' + a, sh = this.eShape.get(k);
+    if (!sh) return { pts: [[this.nodes[a].x, this.nodes[a].z], [this.nodes[b].x, this.nodes[b].z]], w: 7 };
+    return { pts: a < b ? sh : sh.slice().reverse(), w: this.eWidth.get(k) || 7 };
+  }
+  // 這一回合某台車走的整條線：[{x,z,w}]，照引擎記錄的實際路口順序
+  _track(frames, k, i) {
+    const pre = frames[k].state.p[i], cur = frames[Math.min(k + 1, frames.length - 1)].state.p[i];
+    let seq = cur.path && cur.path.length ? [pre.node, ...cur.path] : (pre.node === cur.node ? [pre.node] : this.path(pre.node, cur.node));
+    const out = [];
+    for (let j = 1; j < seq.length; j++) { const e = this.edgeLine(seq[j - 1], seq[j]); e.pts.forEach((q, n) => { if (n || !out.length) out.push({ x: q[0], z: q[1], w: e.w }); }); }
+    let L = 0; const cum = [0]; for (let j = 1; j < out.length; j++) { L += Math.hypot(out[j].x - out[j - 1].x, out[j].z - out[j - 1].z); cum.push(L); }
+    return { pts: out, cum, L, moved: out.length > 1 && L > 0.5 };
+  }
   // 依重播資料把每台車放到第 k 回合的位置；f 是 0~1 的回合內進度
+  // 連續前進時等速不停頓；只有真的停下來（等單、塞車）前後才減速、加速。車靠右騎，停車時停在路邊或店門口。
   place(frames, k, f) {
-    const cur = frames[Math.min(k + 1, frames.length - 1)].state, pre = frames[k].state;
+    const last = frames.length - 1, cur = frames[Math.min(k + 1, last)].state;
     cur.p.forEach((p, i) => {
       const r = this.riders[i]; if (!r) return;
-      const a = pre.p[i].node, b = p.node; const path = r._pk === k ? r._path : (r._pk = k, r._path = this.path(a, b));
-      const s = ease(Math.min(1, f)) * (path.length - 1); const j = Math.min(path.length - 2, Math.floor(s));
-      let P;
-      if (path.length < 2) P = this.nodes[b].clone();
-      else { P = this.nodes[path[j]].clone().lerp(this.nodes[path[j + 1]], s - j); const d = this.nodes[path[j + 1]].clone().sub(this.nodes[path[j]]); if (d.lengthSq() > 0.01) r.head = Math.atan2(d.x, d.z); }
-      // 同一個路口的車左右錯開
-      const same = cur.p.filter((q, jj) => jj < i && q.node === p.node).length;
-      P.x += (same % 2 ? 1 : -1) * Math.ceil(same / 2) * 1.6 * Math.cos(r.head); P.z -= (same % 2 ? 1 : -1) * Math.ceil(same / 2) * 1.6 * Math.sin(r.head);
-      r.pos.copy(P);
+      if (r._pk !== k || r._pf !== frames) {
+        r._pk = k; r._pf = frames; r._tr = this._track(frames, k, i);
+        r._mPrev = k > 0 && this._track(frames, k - 1, i).moved; r._mNext = k + 1 < last && this._track(frames, k + 1, i).moved;
+      }
+      const tr = r._tr; f = Math.max(0, Math.min(1, f));
+      if (tr.moved) {
+        const eIn = t => t * t * (2 - t), eOut = t => 1 - eIn(1 - t);
+        const u = r._mPrev && r._mNext ? f : !r._mPrev && !r._mNext ? ease(f) : !r._mPrev ? eIn(f) : eOut(f);
+        const s = u * tr.L; let j = 1; while (j < tr.cum.length - 1 && tr.cum[j] < s) j++;
+        const A = tr.pts[j - 1], B = tr.pts[j], seg = tr.cum[j] - tr.cum[j - 1] || 1, t = (s - tr.cum[j - 1]) / seg;
+        const dx = (B.x - A.x) / seg, dz = (B.z - A.z) / seg;
+        const lane = Math.max(0.9, Math.min(3.6, B.w * 0.25));               // 靠右騎
+        const bx = A.x + (B.x - A.x) * t, bz = A.z + (B.z - A.z) * t;
+        let ln = lane; while (ln > -4 && this._inBld(bx - dz * ln, bz + dx * ln)) ln -= 0.6;   // 窄巷貼著房子時往另一邊靠
+        r.pos.set(bx - dz * ln, 0, bz + dx * ln);
+        r.head = Math.atan2(dx, dz); r._dir = [dx, dz]; r._w = B.w; r.moving = true;
+      } else {
+        const n = this.nodes[p.node], door = this.door && this.door[p.node];
+        const same = cur.p.filter((q, jj) => jj < i && q.node === p.node && !(q.path && q.path.length)).length;
+        if (door) {                                                       // 在店門口排成一排
+          const off = (same - 1) * 1.3;
+          r.pos.set(door.x - door.nz * off, 0, door.z + door.nx * off); r.head = Math.atan2(-door.nx, -door.nz);
+        } else {
+          const d = r._dir || [0, 1], w = r._w || 7, side = Math.max(1.2, w / 2 - 0.9);
+          r.pos.set(n.x - d[1] * side - d[0] * same * 2.2, 0, n.z + d[0] * side - d[1] * same * 2.2); r.head = Math.atan2(d[0], d[1]);
+        }
+        r.moving = false;
+      }
     });
   }
   setPins(list) {                                    // list: [{xy, color, text, kind}]
@@ -350,32 +507,54 @@ export class City {
       const cone = new THREE.Mesh(new THREE.ConeGeometry(0.9, 2.2, 14), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.6 }));
       cone.rotation.x = Math.PI; cone.position.y = 1.6; g.add(cone);
       if (o.text) { const s = labelSprite(o.text, c); s.position.y = 4.3; s.scale.multiplyScalar(0.8); g.add(s); }
-      g.position.set(o.xy[0], 0, o.xy[1]); g.userData.base = Math.random() * 6; this.scene.add(g); return g;
+      g.position.set(o.xy[0], o.y || 0, o.xy[1]); g.userData.base = Math.random() * 6; this.scene.add(g); return g;
     });
   }
+  // 餐廳做成路邊的店面：貼在最近那棟房子面向馬路的牆上（招牌、遮雨棚、亮著的店門），沒有房子就蓋一間小店
   setRestaurants(rest) {
     for (const s of this.restSigns || []) this.scene.remove(s);
     const KC = { 便當: '#c0392b', 炸物: '#d35400', 麵食: '#8e5a2b', 咖哩: '#b8860b', 早餐: '#16a085', 飲料: '#2e86c1' };
+    this.door = {};
+    const glass = canvasTex(256, 128, (g, w, h) => { g.fillStyle = '#ffe7b8'; g.fillRect(0, 0, w, h); g.fillStyle = '#5a4632'; g.fillRect(0, 0, w, 8); for (const x of [0, 84, 170, 248]) g.fillRect(x, 0, 8, h); g.fillStyle = 'rgba(120,80,30,.35)'; g.fillRect(8, 70, 76, 58); g.fillRect(178, 60, 70, 68); });
     this.restSigns = rest.map(r => {
-      const g = new THREE.Group(); const p = this.nodes[r.node];
-      const board = new THREE.Mesh(new THREE.PlaneGeometry(7, 2.2), new THREE.MeshStandardMaterial({ map: signTex(r.name, r.kind, KC[r.kind] || '#444'), emissive: 0xffffff, emissiveIntensity: 0.25, side: THREE.DoubleSide }));
-      board.position.y = 5.2; g.add(board);
-      const poleG = new THREE.CylinderGeometry(0.1, 0.1, 5, 6); poleG.translate(0, 2.5, 0);
-      for (const s of [-3, 3]) { const m = new THREE.Mesh(poleG, new THREE.MeshStandardMaterial({ color: 0x333 })); m.position.x = s; g.add(m); }
-      const ring = new THREE.Mesh(new THREE.RingGeometry(3.2, 3.8, 40), new THREE.MeshBasicMaterial({ color: KC[r.kind] || '#fff', transparent: true, opacity: 0.6 }));
-      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; g.add(ring);
-      g.position.copy(p); g.lookAt(p.x + 1, 0, p.z + 1); this.scene.add(g); g.userData.board = board; return g;
+      const g = new THREE.Group(), P = this.nodes[r.node], col = KC[r.kind] || '#444';
+      // 找最近的牆
+      let best = null;
+      for (const b of this.map.buildings) {
+        if ((b.mh || 0) >= 1) continue;
+        for (let i = 0; i < b.r.length; i++) {
+          const A = b.r[i], B = b.r[(i + 1) % b.r.length], dx = B[0] - A[0], dz = B[1] - A[1], L2 = dx * dx + dz * dz; if (L2 < 16) continue;
+          const t = Math.max(0.15, Math.min(0.85, ((P.x - A[0]) * dx + (P.z - A[1]) * dz) / L2));
+          const x = A[0] + dx * t, z = A[1] + dz * t, d = Math.hypot(P.x - x, P.z - z);
+          if (d < 40 && (!best || d < best.d)) best = { d, x, z, nx: (P.x - x) / (d || 1), nz: (P.z - z) / (d || 1), len: Math.sqrt(L2), h: b.h || 9 };
+        }
+      }
+      let W = 7;
+      if (!best) {                                                     // 附近沒房子：路邊小店
+        const nb = this.adj[r.node][0], Q = this.nodes[nb], dx = Q.x - P.x, dz = Q.z - P.z, L = Math.hypot(dx, dz) || 1;
+        const nx = -dz / L, nz = dx / L, off = 9;
+        best = { x: P.x - nx * off, z: P.z - nz * off, nx, nz, len: 8, h: 3.6 };
+        const hut = new THREE.Mesh(new THREE.BoxGeometry(7, 3.6, 4), new THREE.MeshStandardMaterial({ color: 0xe8e0d0, roughness: 0.8 })); hut.position.set(0, 1.8, -2.05); hut.castShadow = true; g.add(hut);
+      }
+      W = Math.max(4, Math.min(7.5, best.len * 0.8));
+      const front = new THREE.Mesh(new THREE.PlaneGeometry(W, 2.9), new THREE.MeshStandardMaterial({ map: glass, emissiveMap: glass, emissive: 0xffffff, emissiveIntensity: 0.55 })); front.position.set(0, 1.45, 0.06); g.add(front);
+      const awn = new THREE.Mesh(new THREE.BoxGeometry(W + 0.4, 0.18, 1.6), new THREE.MeshStandardMaterial({ color: col, roughness: 0.7 })); awn.position.set(0, 3.05, 0.8); awn.rotation.x = 0.22; awn.castShadow = true; g.add(awn);
+      const board = new THREE.Mesh(new THREE.BoxGeometry(W, 1.5, 0.2), [0, 1, 2, 3, 4, 5].map(i => new THREE.MeshStandardMaterial(i === 4 ? { map: signTex(r.name, r.kind, col), emissive: 0xffffff, emissiveMap: signTex(r.name, r.kind, col), emissiveIntensity: 0.35 } : { color: 0x2a2a2a })));
+      board.position.set(0, 4.15, 0.16); g.add(board);
+      g.position.set(best.x, 0, best.z); g.rotation.y = Math.atan2(best.nx, best.nz); this.scene.add(g);
+      this.door[r.node] = { x: best.x + best.nx * 2.6, z: best.z + best.nz * 2.6, nx: best.nx, nz: best.nz, sx: best.x + best.nx * 0.6, sz: best.z + best.nz * 0.6 };
+      return g;
     });
   }
   popAt(xy, text, color = '#ffd84a') { this.pops.push({ x: xy[0], z: xy[1], text, color, t: 0 }); }
-  focus(i) { this.follow = i; }
+  focus(i) { this.follow = i; this._fh = null; }
   overview() { this.follow = -1; this.ctl.target.set(0, 0, 0); this.cam.position.set(260, 320, 380); }
 
-  _tick() {
-    const raw = this.clock.getDelta(), dt = Math.min(0.05, raw);
+  _tick(step) {
+    const raw = step || this.clock.getDelta(), dt = Math.min(0.5, raw);   // 畫面更新慢的電腦，鏡頭和車子也要跟得上比賽時間
     if (this.onFrame) this.onFrame(Math.min(0.5, raw));          // 比賽時間照真實時間走，慢的電腦也不會變慢動作
     for (const r of this.riders) {
-      r.obj.position.lerp(r.pos, Math.min(1, dt * 12));
+      r.obj.position.lerp(r.pos, Math.min(1, dt * (r.moving ? 14 : 5)));
       let d = r.head - r.obj.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); r.obj.rotation.y += d * Math.min(1, dt * 8);
       r.tag.position.set(r.obj.position.x, r.obj.position.y + 2.7, r.obj.position.z);
       const dist = this.cam.position.distanceTo(r.obj.position); r.tag.scale.set(4.2, 1.18, 1).multiplyScalar(Math.max(1, dist / 45));
@@ -384,17 +563,25 @@ export class City {
     if (this.idle) { const a = performance.now() / 60000; this.cam.position.set(Math.cos(a) * 420, 260, Math.sin(a) * 420); this.ctl.target.set(0, 0, 0); }
     if (this.follow >= 0 && this.riders[this.follow]) {          // 跟車：從斜後上方看，鏡頭不會鑽進房子
       const r = this.riders[this.follow], p = r.obj.position, h = r.obj.rotation.y;
-      let want = new THREE.Vector3(p.x - Math.sin(h) * 14, p.y + 12, p.z - Math.cos(h) * 14);
-      // 鏡頭和騎士之間被房子擋住：改從正上方斜看
-      const from = new THREE.Vector3(p.x, p.y + 1.5, p.z), dir = want.clone().sub(from); const L = dir.length();
-      this._ray = this._ray || new THREE.Raycaster(); this._ray.set(from, dir.normalize()); this._ray.far = L;
-      if (this.bld && this._ray.intersectObjects(this.bld, false).length) want = new THREE.Vector3(p.x - Math.sin(h) * 5, p.y + 48, p.z - Math.cos(h) * 5);
-      this.ctl.target.lerp(new THREE.Vector3(p.x, p.y + 1, p.z), Math.min(1, dt * 5)); this.cam.position.lerp(want, Math.min(1, dt * 2.5));
+      // 行進方向慢慢跟，轉彎時鏡頭不會猛甩；被房子擋住就換高一點的角度
+      this._fh = this._fh == null ? h : this._fh + Math.atan2(Math.sin(h - this._fh), Math.cos(h - this._fh)) * Math.min(1, dt * 2);
+      const fh = this._fh, from = new THREE.Vector3(p.x, p.y + 1.5, p.z); this._ray = this._ray || new THREE.Raycaster();
+      let want = null;
+      for (const [back, up] of [[15, 11], [10, 24], [5, 46], [1, 70]]) {
+        want = new THREE.Vector3(p.x - Math.sin(fh) * back, p.y + up, p.z - Math.cos(fh) * back);
+        const dir = want.clone().sub(from), L = dir.length(); this._ray.set(from, dir.normalize()); this._ray.far = L;
+        if (!this.bld || !this._ray.intersectObjects(this.bld, false).length) break;
+      }
+      this.ctl.target.lerp(new THREE.Vector3(p.x, p.y + 1, p.z), Math.min(1, dt * 5)); this.cam.position.lerp(want, Math.min(1, dt * 3));
     }
     const tt = performance.now() / 1000;
     this.pins.forEach(g => { g.children[0].position.y = 1.6 + Math.sin(tt * 3 + g.userData.base) * 0.3; g.children[0].rotation.y += dt * 2; });
     this._applyLight(dt);
-    this.ctl.update(); this.composer.render();
+    this.ctl.update();
+    // 近平面跟著鏡頭距離調整：拉遠時深度精度才夠，地面、道路不會互相閃爍
+    const dist = this.cam.position.distanceTo(this.ctl.target), near = Math.min(10, Math.max(0.3, dist * 0.012));
+    if (Math.abs(near - this.cam.near) > 0.05) { this.cam.near = near; this.cam.updateProjectionMatrix(); }
+    if (!this.noRender) this.composer.render();
     // 金額飄字
     if (this.pops.length && this.popLayer) {
       this.popLayer.innerHTML = '';
@@ -427,12 +614,15 @@ export class Replay {
     city.setWeather(wx, Math.min(1, this.k / Math.max(1, sc.turns)));
     const N = city.nodes, rn = new Map(sc.rest.map(r => [r.node, r]));
     const byRest = {}; for (const o of st.open) byRest[o[1]] = (byRest[o[1]] || 0) + 1;
-    city.setPins(Object.entries(byRest).map(([n, c]) => ({ xy: [N[n].x, N[n].z], text: `${c} 單`, color: 0xffc845 })));
+    const pins = Object.entries(byRest).map(([n, c]) => { const d = city.door && city.door[n]; return { xy: d ? [d.sx, d.sz] : [N[n].x, N[n].z], text: `${c} 單`, color: 0xffc845, y: 5.6 }; });
+    const me = this.hooks.focus ? this.hooks.focus() : -1;               // 我背包裡的單要送到哪裡
+    if (me >= 0 && st.p[me]) for (const oid of st.p[me].bag) { const o = st.od && st.od[oid]; if (o) pins.push({ xy: [N[o[1]].x, N[o[1]].z], text: `送這裡 $${o[2]}`, color: city.riders[me] ? city.riders[me].col : 0x4cd98a, y: 0 }); }
+    city.setPins(pins);
     for (const e of st.ev) {
       const who = e.who; if (who == null) continue;
       const p = city.riders[who] && city.riders[who].pos;
-      if (e.type === 'take') { city.pose(who, 'Handoff'); }
-      if (e.type === 'drop' && p) { city.popAt([p.x, p.z], e.pay ? `+$${e.pay}` : '逾時 $0', e.kind === 'ok' ? '#ffd84a' : e.kind === 'late' ? '#ffb05a' : '#ff6b6b'); if (e.kind === 'ok') city.pose(who, 'Cheer'); }
+      if (e.type === 'take') { city.pose(who, 'Handoff'); if (p) city.popAt([p.x, p.z], '取餐', '#ffffff'); }
+      if (e.type === 'drop' && p) { const q = e.node != null ? N[e.node] : p; city.popAt([q.x, q.z], e.pay ? `+$${e.pay}` : '逾時 $0', e.kind === 'ok' ? '#ffd84a' : e.kind === 'late' ? '#ffb05a' : '#ff6b6b'); if (e.kind === 'ok') city.pose(who, 'Cheer'); }
       if ((e.type === 'slip' || e.type === 'crowd' || e.type === 'wind') && p) city.popAt([p.x, p.z], e.type === 'slip' ? '打滑' : e.type === 'wind' ? '強風' : '塞車', '#9fd3ff');
     }
     this.hooks.turn && this.hooks.turn(this.k, st);

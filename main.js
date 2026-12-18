@@ -159,7 +159,7 @@ history　最近 30 張新訂單送到哪一區
 ・背包最多 3 單；同一張單很多人搶時，先到門口的人拿到。
 ・期限內送到拿全額，晚一點拿一半，太晚拿不到錢還會扣評價。
 ・評價 4.7 以上可以提早看到高價單。
-・同一個路口擠超過 2 台車，大家下一回合都會塞住。
+・同一個路口同時擠進 4 台以上的車，大家下一回合都會塞住。
 ・下雨的區送單酬勞加三成，但在雨區騎車可能打滑；大太陽時飲料單變多，但飲料放太久會融化少拿錢；颱風時只能慢慢騎，部分餐廳暫停接單，酬勞加倍。`;
 let SAMPLE = null;
 function tacTab(t) {
@@ -214,6 +214,7 @@ $('bPvp').onclick = async () => {
 };
 
 const RS = {};
+const TEAM_NAME = ['橘', '藍', '綠', '黃', '紫', '青', '桃紅', '灰'];
 function watch(res, names, ctx) {
   closeAll(); layer('race'); city.idle = false; RS.ctx = ctx; RS.res = res; RS.names = names;
   $('rResult').classList.remove('on');
@@ -222,7 +223,34 @@ function watch(res, names, ctx) {
   $('rSeek').max = replay.T - 1; $('rFeed').innerHTML = ''; $('rPlay').textContent = '暫停';
   if (ctx.offset) { replay.seek(Math.floor(ctx.offset / replay.turnSec)); }
   city.focus(ctx.me != null ? ctx.me : -1); if (ctx.me == null) city.overview();
-  onTurn(0, res.frames[1].state);
+  replay.hooks.focus = () => (ctx.me != null ? ctx.me : -1);
+  $('rMine').innerHTML = '';
+  replay._turn();
+  if (ctx.me != null && !ctx.offset) {                                   // 開跑前先說明畫面怎麼看
+    const hex = '#' + TEAM[ctx.me % TEAM.length].toString(16).padStart(6, '0');
+    $('rbTitle').textContent = ctx.title; $('rbDot').style.background = hex; $('rbPin').style.borderTopColor = hex;
+    $('rbMe').textContent = `${TEAM_NAME[ctx.me % TEAM_NAME.length]}色那一台（${names[ctx.me]}）`;
+    replay.playing = false; $('rBrief').classList.add('on');
+  } else $('rBrief').classList.remove('on');
+}
+$('rbGo').onclick = () => { $('rBrief').classList.remove('on'); replay.playing = true; $('rPlay').textContent = '暫停'; };
+// 用一句話說出我的騎士這回合在做什麼
+function mineText(k, st) {
+  const me = RS.ctx.me; if (me == null) return '';
+  const p = st.p[me], sc = replay.scene, rest = new Map(sc.rest.map(r => [r.node, r.name])), a = p.act, od = st.od || {};
+  const moved = p.path && p.path.length;
+  let s;
+  if (!a || a[0] === 'wait') s = '停在原地等單';
+  else if (a[0] === 'take') s = st.ev.some(e => e.type === 'take' && e.who === me) ? `在${rest.get(p.node) || '餐廳'}取餐` : st.ev.some(e => e.type === 'take_lost' && e.who === me) ? '想接的單被別人搶走了' : '想接單，但沒接成';
+  else if (a[0] === 'go') {
+    const tgt = a[1], mine = p.bag.map(id => od[id]).find(o => o && o[1] === tgt);
+    const where = rest.has(tgt) ? `去${rest.get(tgt)}接單` : mine ? '去送餐' : '移動中';
+    s = !moved ? (p.node === tgt ? '已經到目的地，停著' : '塞車，這回合動不了') : `騎車${where}`;
+  } else s = '停著';
+  const dropped = st.ev.filter(e => e.type === 'drop' && e.who === me);
+  if (dropped.length) s += `，送達 ${dropped.length} 單`;
+  const bag = p.bag.map(id => { const o = od[id]; if (!o) return ''; const left = o[3] - (k + 1); return `<div class="od"><span>第 ${id} 單・${esc(o[0])}</span><b class="${left < 0 ? 'late' : ''}">$${o[2]}・${left >= 0 ? `剩 ${left} 回合` : `晚了 ${-left} 回合`}</b></div>`; }).join('');
+  return `<div class="mu" style="font-size:12px">我的騎士</div><div class="st">${s}</div>${bag || '<div class="mu" style="font-size:13px">背包是空的</div>'}`;
 }
 const WXI = { sun: '☀️ 晴天', hot: '🔥 大太陽', rain: '🌧️ 下雨', typhoon: '🌀 颱風' };
 const WXS = { sun: '☀️', hot: '🔥', rain: '🌧️', typhoon: '🌀' };
@@ -236,6 +264,7 @@ function onTurn(k, st) {
   const rows = st.p.map((p, i) => ({ i, ...p })).sort((a, b) => b.cash - a.cash);
   $('rScore').innerHTML = '<div class="mu" style="font-size:13px;margin:0 4px 6px">點名字可以跟車</div>' + rows.map(p => `<div class="row ${p.i === RS.ctx.me ? 'me' : ''}" data-i="${p.i}"><span class="dot" style="background:#${TEAM[p.i % TEAM.length].toString(16).padStart(6, '0')}"></span><span>${esc(RS.names[p.i])}</span><span class="mu" style="font-size:12px">${'📦'.repeat(p.bag.length)} ★${p.rating}</span><span class="cash">$${p.cash}</span></div>`).join('');
   $('rScore').querySelectorAll('.row').forEach(d => d.onclick = () => city.focus(+d.dataset.i));
+  $('rMine').innerHTML = mineText(k, st);
   const lines = [];
   for (const e of st.ev) {
     const n = esc(RS.names[e.who] || '');
@@ -244,7 +273,7 @@ function onTurn(k, st) {
     if (e.type === 'drop') lines.push(e.kind === 'ok' ? `✅ ${n} 送達，賺 $${e.pay}` : e.kind === 'late' ? `⏰ ${n} 晚到，只拿 $${e.pay}` : `❌ ${n} 太晚送到，沒拿到錢`);
     if (e.type === 'slip') lines.push(`💧 ${n} 雨天打滑`);
     if (e.type === 'wind') lines.push(`🌀 ${n} 頂著強風慢慢騎`);
-    if (e.type === 'crowd') lines.push(`🚦 ${n} 路口太擠，下回合塞住`);
+    if (e.type === 'crowd') lines.push(`🚧 ${n} 路口太擠，下回合塞住`);
   }
   if (lines.length) $('rFeed').innerHTML = `<div class="mu" style="font-size:12px">第 ${k + 1} 回合</div>` + lines.map(l => `<div>${l}</div>`).join('') + $('rFeed').innerHTML;
 }
@@ -262,7 +291,7 @@ $('rPlay').onclick = () => { replay.playing = !replay.playing; $('rPlay').textCo
 $('rSpeed').onclick = () => { replay.speed = replay.speed >= 4 ? 1 : replay.speed * 2; $('rSpeed').textContent = replay.speed + '×'; };
 $('rSeek').oninput = () => { replay.seek(+$('rSeek').value); $('rFeed').innerHTML = ''; };
 $('rView').onclick = () => { if (city.follow >= 0) { city.overview(); $('rView').textContent = '跟車'; } else { city.focus(RS.ctx.me != null ? RS.ctx.me : 0); $('rView').textContent = '全景'; } };
-$('rLeave').onclick = $('rrClose').onclick = () => { layer('race', false); $('rResult').classList.remove('on'); city.onFrame = null; city.setPlayers([]); city.setPins([]); city.overview(); city.idle = true; layer('home'); };
+$('rLeave').onclick = $('rrClose').onclick = () => { layer('race', false); $('rResult').classList.remove('on'); $('rBrief').classList.remove('on'); city.onFrame = null; city.setPlayers([]); city.setPins([]); city.overview(); city.idle = true; layer('home'); };
 $('rrAgain').onclick = () => { $('rResult').classList.remove('on'); replay.seek(0); replay.playing = true; $('rFeed').innerHTML = ''; };
 function closeAll() { ['home', 'term', 'tac', 'info'].forEach(k => layer(k, false)); }
 
