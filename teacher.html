@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python 外送大戰・老師後台</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=JetBrains+Mono&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0f141b;--pn:#171e28;--ln:#2a3341;--tx:#e9eef5;--mu:#9aa7b8;--ac:#ff7a3d;--ok:#4cd98a;--bad:#ff6b6b}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font-family:"Noto Sans TC",system-ui,sans-serif}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:8px 14px;background:#263142;color:var(--tx);font-weight:700}button.pri{background:var(--ac);color:#fff}button:disabled{opacity:.45}
+input,select,textarea{font:inherit;background:#0b1018;color:var(--tx);border:1px solid var(--ln);border-radius:8px;padding:8px 10px}
+header{display:flex;gap:10px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--ln)}header h1{font-size:20px;margin:0}header .sp{flex:1}
+nav{display:flex;gap:6px;padding:10px 20px}nav button.on{background:var(--ac);color:#fff}
+main{padding:10px 20px 40px}.card{background:var(--pn);border:1px solid var(--ln);border-radius:14px;padding:16px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid var(--ln);padding:7px 6px;text-align:left;white-space:nowrap}th{color:var(--mu);font-weight:500;cursor:pointer}
+.rk{display:inline-block;width:22px;text-align:center;border-radius:6px;font-weight:900;font-size:12px}.S{background:#ffd84a;color:#2b2100}.A{background:#7fd3ff;color:#06263a}.B{background:#b9c3cf;color:#1e2630}
+.mu{color:var(--mu)}.msg{color:var(--bad);min-height:1.2em}.msg.ok{color:var(--ok)}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+pre{background:#0b1018;border-radius:8px;padding:10px;font:13px "JetBrains Mono",monospace;white-space:pre-wrap;max-height:340px;overflow:auto}
+#login{max-width:360px;margin:12vh auto;display:flex;flex-direction:column;gap:10px}.warn{color:#ffb35c}
+.heat{border:1px solid var(--ln);border-radius:10px;padding:10px;margin:6px 0}
+</style>
+</head>
+<body>
+<div id="login" class="card" hidden><h2>老師後台登入</h2><input id="lgId" placeholder="帳號"><input id="lgPw" type="password" placeholder="密碼"><button class="pri" id="lgBtn">登入</button>
+  <div id="pwBox" hidden><div class="mu">第一次登入請設定新密碼（至少 8 碼，英文加數字）</div><input id="pwNew" type="password" placeholder="新密碼"><button class="pri" id="pwBtn">儲存</button></div><div class="msg" id="lgMsg"></div></div>
+<div id="app" hidden>
+<header><h1>Python 外送大戰・老師後台</h1><span class="mu" id="who"></span><div class="sp"></div><a href="/" style="color:var(--mu)">學生畫面</a><button id="out">登出</button></header>
+<nav><button data-p="stu" class="on">學生與成績</button><button data-p="ev">正式比賽</button><button data-p="imp">匯入名單</button><button data-p="adm" id="navAdm" hidden>老師帳號</button></nav>
+<main>
+<section id="p_stu"><div class="card"><div class="row"><b>學生</b><span class="mu" id="stuSum"></span><div style="flex:1"></div><input id="stuQ" placeholder="搜尋學號或姓名"><button id="csv">匯出成績 CSV</button><button id="reload">重新整理</button></div>
+  <div style="overflow:auto;margin-top:10px"><table id="stuT"></table></div></div>
+  <div class="card" id="stuD" hidden></div></section>
+<section id="p_ev" hidden>
+  <div class="card"><b>開一場正式比賽</b><div class="mu" style="margin:6px 0">參賽者是目前「裝備全裝好、戰術已上場」的學生。每 6 人一組，每組前 2 名晉級，直到決賽。</div>
+    <div class="row"><input id="evName" value="外送大賽"><label>上課時間 <input id="evMin" type="number" value="120" style="width:80px"> 分鐘</label>
+      <label>天氣 <select id="evWx"><option value="auto">隨機</option><option value="rain">一定下雨</option><option value="sun">都晴天</option><option value="typhoon">有颱風</option></select></label>
+      <label>每組 <input id="evSize" type="number" value="6" min="3" max="8" style="width:60px"> 人</label><label>晉級 <input id="evAdv" type="number" value="2" min="1" max="3" style="width:60px"> 人</label>
+      <button class="pri" id="evNew">建立並排第一輪</button></div><div class="msg" id="evMsg"></div></div>
+  <div class="card"><div class="row"><b>比賽列表</b><select id="evSel"></select><button id="evOpen">打開</button></div><div id="evBox" style="margin-top:10px"></div></div>
+</section>
+<section id="p_imp" hidden><div class="card"><b>匯入學生名單</b><div class="mu" style="margin:6px 0">每行一位：學號、姓名、組別（用 Tab、逗號或空白隔開；組別可省略，例如「數學組」「資訊組」）。可以直接從 Excel 複製貼上。初始密碼是學號，第一次登入要改密碼。</div>
+  <textarea id="impT" rows="12" style="width:100%" placeholder="111001  王小明  數學組"></textarea><div class="row" style="margin-top:8px"><button class="pri" id="impBtn">匯入</button><span class="msg" id="impMsg"></span></div></div></section>
+<section id="p_adm" hidden><div class="card"><b>老師帳號</b><div class="mu" style="margin:6px 0">新老師的初始密碼和帳號相同，第一次登入要改密碼。</div>
+  <div class="row"><input id="tLogin" placeholder="帳號（英數字）"><input id="tName" placeholder="姓名"><button class="pri" id="tAdd">新增</button><span class="msg" id="tMsg"></span></div><table id="tT" style="margin-top:10px"></table></div></section>
+</main></div>
+<script type="module" src="teacher.js"></script>
+</body></html>
