@@ -628,12 +628,16 @@ export class City {
       this._fh = this._fh == null ? h : this._fh + Math.atan2(Math.sin(h - this._fh), Math.cos(h - this._fh)) * Math.min(1, dt * 2);
       const fh = this._fh, from = new THREE.Vector3(p.x, p.y + 1.5, p.z); this._ray = this._ray || new THREE.Raycaster();
       let want = null;
-      for (const [back, up] of [[15, 11], [10, 24], [5, 46], [1, 70]]) {
+      for (const [back, up] of [[15, 11], [10, 24], [5, 46], [1, 70], [0.01, 120]]) {
         want = new THREE.Vector3(p.x - Math.sin(fh) * back, p.y + up, p.z - Math.cos(fh) * back);
         const dir = want.clone().sub(from), L = dir.length(); this._ray.set(from, dir.normalize()); this._ray.far = L;
         if (!this.bld || !this._ray.intersectObjects(this.bld, false).length) break;
       }
-      this.ctl.target.lerp(new THREE.Vector3(p.x, p.y + 1, p.z), Math.min(1, dt * 5)); this.cam.position.lerp(want, Math.min(1, dt * 3));
+      this.ctl.target.lerp(new THREE.Vector3(p.x, p.y + 1, p.z), Math.min(1, dt * 5));
+      // 鏡頭慢慢移過去的途中如果會被房子擋住（或卡在房子裡），就直接跳到不被擋的位置
+      const next = this.cam.position.clone().lerp(want, Math.min(1, dt * 3)), d2 = next.clone().sub(from), L2 = d2.length();
+      this._ray.set(from, d2.normalize()); this._ray.far = L2;
+      this.cam.position.copy(this.bld && L2 > 0.01 && this._ray.intersectObjects(this.bld, false).length ? want : next);
     }
     const tt = performance.now() / 1000;
     this.pins.forEach(g => { g.children[0].position.y = 1.6 + Math.sin(tt * 3 + g.userData.base) * 0.3; g.children[0].rotation.y += dt * 2; });
