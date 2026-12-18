@@ -559,7 +559,7 @@ export class City {
         const img = this.shopInt[KI], iw = img.width, ih = img.height, ow = S - 0.2, asp = ow / OP;
         const chh = Math.min(ih, Math.round(iw / asp)), cww = Math.min(iw, Math.round(ih * asp));
         const back = cut(img, (iw - cww) / 2, ih - chh, cww, chh, 1024, Math.round(1024 / asp));
-        plane(ow, OP, std({ map: back, emissiveMap: back, emissive: 0xffffff, emissiveIntensity: 0.22, roughness: 0.9 }), 0, OP / 2, 0.05);
+        plane(ow, OP, std({ map: back, emissiveMap: back, emissive: 0xffffff, emissiveIntensity: 0.22, roughness: 0.9 }), 0, OP / 2, 0.05).name = 'shopInterior';
         plane(S, H - OP, std({ color: 0x3d3f43 }), 0, (H + OP) / 2, 0.05);
         // 側牆、天花板、地板
         const tile = canvasTex(128, 128, (c, w, h) => { c.fillStyle = '#e9e4da'; c.fillRect(0, 0, w, h); c.strokeStyle = 'rgba(0,0,0,.12)'; c.lineWidth = 2; for (let i = 0; i <= 4; i++) { c.beginPath(); c.moveTo(i * 32, 0); c.lineTo(i * 32, h); c.stroke(); c.beginPath(); c.moveTo(0, i * 32); c.lineTo(w, i * 32); c.stroke(); } });
