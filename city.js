@@ -117,7 +117,7 @@ export class City {
     onProgress(5, '下載地圖');
     this.map = mapText ? JSON.parse(mapText) : await (await fetch(base + 'map.json')).json();
     const ldImg = f => new Promise(r => { const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = base + f; });
-    [this.shopImg, this.shopBack, this.shopCounter] = await Promise.all([ldImg('shops.jpg'), ldImg('shop_back.jpg'), ldImg('shop_counter.png')]);   // 店面各層圖（Gemini 繪製）
+    [this.shopImg, ...this.shopInt] = await Promise.all([ldImg('shops.jpg'), ...[0, 1, 2, 3, 4, 5].map(i => ldImg(`shop_int_${i}.jpg`))]);   // 店面與店內景深圖（Gemini 繪製）
     const M = this.map; this.nodes = M.nodes.map(p => new THREE.Vector3(p[0], 0, p[1]));
     this.adj = M.nodes.map(() => []); for (const [a, b] of M.edges) { this.adj[a].push(b); this.adj[b].push(a); }
     this.eShape = new Map(); this.eWidth = new Map();
@@ -535,7 +535,7 @@ export class City {
         }
       }
       cands.sort((a, b) => a.d - b.d);
-      const DEP = 2.0;
+      const DEP = 1.0;
       const fits = c => [-1, 0, 1].every(k => [0.5, 1.2, DEP + 0.3].every(o => { const x = c.x + c.tx * c.W / 2 * k + c.nx * o, z = c.z + c.tz * c.W / 2 * k + c.nz * o; return !raw(x, z) && this._offRoad(x, z); }));
       let best = cands.find(fits) || cands.find(c => [-1, 0, 1].every(k => [0.5, 1.6].every(o => !raw(c.x + c.tx * c.W / 2 * k + c.nx * o, c.z + c.tz * c.W / 2 * k + c.nz * o)))) || null;
       const deep = !!(best && fits(best));
@@ -549,15 +549,18 @@ export class City {
       W = best.W || 7;
       const KI = ['便當', '炸物', '麵食', '咖哩', '早餐', '飲料'].indexOf(r.kind);
       let D = 0.12;
-      if (deep && this.shopBack && this.shopCounter && KI >= 0) {     // 立體店鋪：從牆面往外凸出一間小店，裡面有後牆、櫃台，看得到深度
+      if (deep && KI >= 0 && this.shopInt && this.shopInt[KI]) {     // 立體店鋪：從牆面往外凸出的店門，門口看進去是有景深的店內
         D = DEP; const S = Math.min(W, 4.6), H = 3.6, OP = 2.75, ox = (KI % 3) * 512, oy = (KI / 3 | 0) * 512;
         const col = ['#e2702a', '#d4372b', '#8a5a2e', '#c4902a', '#3f84c4', '#3fae98'][KI];   // 和店內圖的配色一致
         const std = o => new THREE.MeshStandardMaterial({ roughness: 0.85, ...o });
         const cut = (img, sx, sy, sw, sh, w, h, alpha) => { const t = canvasTex(w, h, (c) => c.drawImage(img, sx, sy, sw, sh, 0, 0, w, h)); return t; };
         const plane = (w, h, mat, x, y, z, ry = 0, rx = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); m.receiveShadow = true; g.add(m); return m; };
-        // 後牆：取圖的下半部，比例對上店的寬高
-        const bh = Math.min(512, Math.round(512 * H / S)), back = cut(this.shopBack, ox, oy + 512 - bh, 512, bh, 512, bh);
-        plane(S, H, std({ map: back, emissiveMap: back, emissive: 0xffffff, emissiveIntensity: 0.18 }), 0, H / 2, 0.05);
+        // 店內景深圖：一點透視的整間店，填滿門口開口；裁掉上方天花板一部分，讓比例對上開口
+        const img = this.shopInt[KI], iw = img.width, ih = img.height, ow = S - 0.2, asp = ow / OP;
+        const chh = Math.min(ih, Math.round(iw / asp)), cww = Math.min(iw, Math.round(ih * asp));
+        const back = cut(img, (iw - cww) / 2, ih - chh, cww, chh, 1024, Math.round(1024 / asp));
+        plane(ow, OP, std({ map: back, emissiveMap: back, emissive: 0xffffff, emissiveIntensity: 0.22, roughness: 0.9 }), 0, OP / 2, 0.05);
+        plane(S, H - OP, std({ color: 0x3d3f43 }), 0, (H + OP) / 2, 0.05);
         // 側牆、天花板、地板
         const tile = canvasTex(128, 128, (c, w, h) => { c.fillStyle = '#e9e4da'; c.fillRect(0, 0, w, h); c.strokeStyle = 'rgba(0,0,0,.12)'; c.lineWidth = 2; for (let i = 0; i <= 4; i++) { c.beginPath(); c.moveTo(i * 32, 0); c.lineTo(i * 32, h); c.stroke(); c.beginPath(); c.moveTo(0, i * 32); c.lineTo(w, i * 32); c.stroke(); } });
         tile.wrapS = tile.wrapT = THREE.RepeatWrapping; tile.repeat.set(D / 0.8, H / 0.8);
@@ -566,12 +569,7 @@ export class City {
         const flo = tile.clone(); flo.repeat.set(S / 0.6, D / 0.6); flo.needsUpdate = true;
         plane(S, D, std({ map: flo, color: 0xcfc8bb }), 0, 0.03, D / 2, 0, -Math.PI / 2);
         plane(S, D, std({ color: 0x575b60, side: THREE.DoubleSide }), 0, H, D / 2, 0, Math.PI / 2);
-        const lamp = plane(S * 0.7, 0.18, std({ color: 0xfff4dc, emissive: 0xfff1cf, emissiveIntensity: 1.2 }), 0, H - 0.02, D * 0.45, 0, Math.PI / 2);
-        // 櫃台（去背的圖），放在店門口內側
-        const ASP = [0.637, 0.555, 0.56, 0.527, 0.59, 0.557][KI], ch = Math.round(512 * ASP);
-        const ctex = cut(this.shopCounter, ox, oy + 512 - ch, 512, ch, 512, ch);
-        const cH = 1.55, cW = Math.min(S - 0.3, cH / ASP);                // 櫃台約一個人胸口高
-        plane(cW, cH, std({ map: ctex, alphaTest: 0.5, side: THREE.DoubleSide }), 0, cH / 2, D - 0.7);
+        plane(S * 0.7, 0.18, std({ color: 0xfff4dc, emissive: 0xfff1cf, emissiveIntensity: 1.2 }), 0, H - 0.02, D * 0.45, 0, Math.PI / 2);
         // 門面：兩側柱子、上方招牌板（寫店名）、遮雨棚
         const frame = std({ color: col, roughness: 0.6 });
         for (const sx of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.22, H, 0.22), frame); p.position.set(sx * (S / 2 - 0.05), H / 2, D); p.castShadow = true; g.add(p); }
