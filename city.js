@@ -116,7 +116,8 @@ export class City {
   async load(base = './assets/', onProgress = () => {}, mapText = null) {
     onProgress(5, '下載地圖');
     this.map = mapText ? JSON.parse(mapText) : await (await fetch(base + 'map.json')).json();
-    this.shopImg = await new Promise(r => { const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = base + 'shops.jpg'; });   // 店面圖（Gemini 繪製）
+    const ldImg = f => new Promise(r => { const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = base + f; });
+    [this.shopImg, this.shopBack, this.shopCounter] = await Promise.all([ldImg('shops.jpg'), ldImg('shop_back.jpg'), ldImg('shop_counter.png')]);   // 店面各層圖（Gemini 繪製）
     const M = this.map; this.nodes = M.nodes.map(p => new THREE.Vector3(p[0], 0, p[1]));
     this.adj = M.nodes.map(() => []); for (const [a, b] of M.edges) { this.adj[a].push(b); this.adj[b].push(a); }
     this.eShape = new Map(); this.eWidth = new Map();
@@ -403,6 +404,7 @@ export class City {
     this.scene.fog.near = rainHere ? 50 : 650; this.scene.fog.far = rainHere ? 380 : 2300;
     const night = 1 - Math.min(1, dayK * 1.6);
     this.litMats && this.litMats.forEach(m => m.emissiveIntensity = night * 1.4);
+    this.shopLights && this.shopLights.forEach(l => l.intensity = night * 9);
     if (this.lampMat) this.lampMat.emissiveIntensity = 0.2 + night * 3;
     if (this.roadMat) this.roadMat.roughness = lerp(this.roadMat.roughness, rainHere ? 0.58 : 0.9, dt);
     this.renderer.toneMappingExposure = lerp(0.75, 1.0, dayK);
@@ -513,7 +515,7 @@ export class City {
   }
   // 餐廳做成路邊的店面：貼在最近那棟房子面向馬路的牆上（招牌、遮雨棚、亮著的店門），沒有房子就蓋一間小店
   setRestaurants(rest) {
-    for (const s of this.restSigns || []) this.scene.remove(s);
+    for (const s of this.restSigns || []) this.scene.remove(s); this.shopLights = [];
     const KC = { 便當: '#c0392b', 炸物: '#d35400', 麵食: '#8e5a2b', 咖哩: '#b8860b', 早餐: '#16a085', 飲料: '#2e86c1' };
     this.door = {};
     const glass = canvasTex(256, 128, (g, w, h) => { g.fillStyle = '#ffe7b8'; g.fillRect(0, 0, w, h); g.fillStyle = '#5a4632'; g.fillRect(0, 0, w, 8); for (const x of [0, 84, 170, 248]) g.fillRect(x, 0, 8, h); g.fillStyle = 'rgba(120,80,30,.35)'; g.fillRect(8, 70, 76, 58); g.fillRect(178, 60, 70, 68); });
@@ -533,7 +535,10 @@ export class City {
         }
       }
       cands.sort((a, b) => a.d - b.d);
-      let best = cands.find(c => [-1, 0, 1].every(k => [0.5, 1.6].every(o => !raw(c.x + c.tx * c.W / 2 * k + c.nx * o, c.z + c.tz * c.W / 2 * k + c.nz * o)))) || null;
+      const DEP = 2.0;
+      const fits = c => [-1, 0, 1].every(k => [0.5, 1.2, DEP + 0.3].every(o => { const x = c.x + c.tx * c.W / 2 * k + c.nx * o, z = c.z + c.tz * c.W / 2 * k + c.nz * o; return !raw(x, z) && this._offRoad(x, z); }));
+      let best = cands.find(fits) || cands.find(c => [-1, 0, 1].every(k => [0.5, 1.6].every(o => !raw(c.x + c.tx * c.W / 2 * k + c.nx * o, c.z + c.tz * c.W / 2 * k + c.nz * o)))) || null;
+      const deep = !!(best && fits(best));
       let W = 7;
       if (!best) {                                                     // 附近沒房子：路邊小店
         const nb = this.adj[r.node][0], Q = this.nodes[nb], dx = Q.x - P.x, dz = Q.z - P.z, L = Math.hypot(dx, dz) || 1;
@@ -543,7 +548,48 @@ export class City {
       }
       W = best.W || 7;
       const KI = ['便當', '炸物', '麵食', '咖哩', '早餐', '飲料'].indexOf(r.kind);
-      if (this.shopImg && KI >= 0) {                                    // 有店面圖：整面貼上去，招牌位置寫上店名
+      let D = 0.12;
+      if (deep && this.shopBack && this.shopCounter && KI >= 0) {     // 立體店鋪：從牆面往外凸出一間小店，裡面有後牆、櫃台，看得到深度
+        D = DEP; const S = Math.min(W, 4.6), H = 3.6, OP = 2.75, ox = (KI % 3) * 512, oy = (KI / 3 | 0) * 512;
+        const col = ['#e2702a', '#d4372b', '#8a5a2e', '#c4902a', '#3f84c4', '#3fae98'][KI];   // 和店內圖的配色一致
+        const std = o => new THREE.MeshStandardMaterial({ roughness: 0.85, ...o });
+        const cut = (img, sx, sy, sw, sh, w, h, alpha) => { const t = canvasTex(w, h, (c) => c.drawImage(img, sx, sy, sw, sh, 0, 0, w, h)); return t; };
+        const plane = (w, h, mat, x, y, z, ry = 0, rx = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); m.receiveShadow = true; g.add(m); return m; };
+        // 後牆：取圖的下半部，比例對上店的寬高
+        const bh = Math.min(512, Math.round(512 * H / S)), back = cut(this.shopBack, ox, oy + 512 - bh, 512, bh, 512, bh);
+        plane(S, H, std({ map: back, emissiveMap: back, emissive: 0xffffff, emissiveIntensity: 0.18 }), 0, H / 2, 0.05);
+        // 側牆、天花板、地板
+        const tile = canvasTex(128, 128, (c, w, h) => { c.fillStyle = '#e9e4da'; c.fillRect(0, 0, w, h); c.strokeStyle = 'rgba(0,0,0,.12)'; c.lineWidth = 2; for (let i = 0; i <= 4; i++) { c.beginPath(); c.moveTo(i * 32, 0); c.lineTo(i * 32, h); c.stroke(); c.beginPath(); c.moveTo(0, i * 32); c.lineTo(w, i * 32); c.stroke(); } });
+        tile.wrapS = tile.wrapT = THREE.RepeatWrapping; tile.repeat.set(D / 0.8, H / 0.8);
+        const side = std({ map: tile, color: 0xf4efe6, side: THREE.DoubleSide });
+        plane(D, H, side, -S / 2, H / 2, D / 2, Math.PI / 2); plane(D, H, side, S / 2, H / 2, D / 2, -Math.PI / 2);
+        const flo = tile.clone(); flo.repeat.set(S / 0.6, D / 0.6); flo.needsUpdate = true;
+        plane(S, D, std({ map: flo, color: 0xcfc8bb }), 0, 0.03, D / 2, 0, -Math.PI / 2);
+        plane(S, D, std({ color: 0x575b60, side: THREE.DoubleSide }), 0, H, D / 2, 0, Math.PI / 2);
+        const lamp = plane(S * 0.7, 0.18, std({ color: 0xfff4dc, emissive: 0xfff1cf, emissiveIntensity: 1.2 }), 0, H - 0.02, D * 0.45, 0, Math.PI / 2);
+        // 櫃台（去背的圖），放在店門口內側
+        const ASP = [0.637, 0.555, 0.56, 0.527, 0.59, 0.557][KI], ch = Math.round(512 * ASP);
+        const ctex = cut(this.shopCounter, ox, oy + 512 - ch, 512, ch, 512, ch);
+        const cH = 1.55, cW = Math.min(S - 0.3, cH / ASP);                // 櫃台約一個人胸口高
+        plane(cW, cH, std({ map: ctex, alphaTest: 0.5, side: THREE.DoubleSide }), 0, cH / 2, D - 0.7);
+        // 門面：兩側柱子、上方招牌板（寫店名）、遮雨棚
+        const frame = std({ color: col, roughness: 0.6 });
+        for (const sx of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.22, H, 0.22), frame); p.position.set(sx * (S / 2 - 0.05), H / 2, D); p.castShadow = true; g.add(p); }
+        const signT = canvasTex(512, 128, (c, w, h) => {
+          c.fillStyle = col; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(0,0,0,.18)'; c.fillRect(0, h - 10, w, 10); c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(0, 0, w, 8);
+          let fs = 64; c.font = `900 ${fs}px "Noto Sans TC", sans-serif`; while (c.measureText(r.name).width > 440 && fs > 30) { fs -= 4; c.font = `900 ${fs}px "Noto Sans TC", sans-serif`; }
+          c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = 8; c.strokeStyle = 'rgba(40,20,5,.7)'; c.strokeText(r.name, w / 2, h / 2 + 2); c.fillStyle = '#fff'; c.fillText(r.name, w / 2, h / 2 + 2);
+        });
+        const fas = new THREE.Mesh(new THREE.BoxGeometry(S + 0.1, H - OP, 0.25), [0, 1, 2, 3, 4, 5].map(i => i === 4 ? std({ map: signT, emissiveMap: signT, emissive: 0xffffff, emissiveIntensity: 0.3 }) : frame));
+        fas.position.set(0, (H + OP) / 2, D); fas.castShadow = true; g.add(fas);
+        const stripe = canvasTex(256, 32, (c, w, h) => { for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#fbf6ea' : col; c.fillRect(i * 32, 0, 32, h); } });
+        const awn = new THREE.Mesh(new THREE.BoxGeometry(S + 0.3, 0.06, 1.1), std({ map: stripe, side: THREE.DoubleSide }));
+        awn.position.set(0, OP + 0.05, D + 0.5); awn.rotation.x = 0.32; awn.castShadow = true; g.add(awn);
+        // 屋頂蓋住，從上面看不會看到空的
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(S + 0.1, 0.12, D + 0.05), std({ color: 0x8a8f95 })); roof.position.set(0, H + 0.06, D / 2); roof.castShadow = true; g.add(roof);
+        // 晚上店裡亮燈
+        const pl = new THREE.PointLight(0xffe2b0, 0, 7, 1.6); pl.position.set(0, H - 0.5, D * 0.55); g.add(pl); (this.shopLights = this.shopLights || []).push(pl);
+      } else if (this.shopImg && KI >= 0) {                                    // 放不下立體店的位置：整面貼圖，招牌位置寫上店名
         const S = Math.min(W, 5.6), tex = canvasTex(512, 512, (c, w, h) => {
           c.drawImage(this.shopImg, (KI % 3) * 512, (KI / 3 | 0) * 512, 512, 512, 0, 0, w, h);
           let fs = 58; c.font = `900 ${fs}px "Noto Sans TC", sans-serif`; while (c.measureText(r.name).width > 380 && fs > 30) { fs -= 4; c.font = `900 ${fs}px "Noto Sans TC", sans-serif`; }
@@ -559,7 +605,7 @@ export class City {
       board.position.set(0, 4.15, 0.16); g.add(board);
       }
       g.position.set(best.x, 0, best.z); g.rotation.y = Math.atan2(best.nx, best.nz); this.scene.add(g);
-      this.door[r.node] = { x: best.x + best.nx * 2.6, z: best.z + best.nz * 2.6, nx: best.nx, nz: best.nz, sx: best.x + best.nx * 0.6, sz: best.z + best.nz * 0.6 };
+      this.door[r.node] = { x: best.x + best.nx * (D + 2.4), z: best.z + best.nz * (D + 2.4), nx: best.nx, nz: best.nz, sx: best.x + best.nx * (D + 0.4), sz: best.z + best.nz * (D + 0.4) };
       return g;
     });
   }
